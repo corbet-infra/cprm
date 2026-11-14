@@ -27,7 +27,7 @@ fn json_files(dir: &Path) -> Result<Vec<std::path::PathBuf>, String> {
     Ok(v)
 }
 
-/// Every recording of internal and public dashboards, identical ones merged, sorted.
+/// Every recording of the internal dashboards (public ones only read the recorded series, contract 3b), identical ones merged, sorted.
 /// Two recordings with the same labels but different expressions would write one series twice: the first wins.
 pub fn recordings(dir: &Path, generation: &str) -> Result<Vec<Recording>, String> {
     let manifest = dir.join("manifest.json");
@@ -41,7 +41,7 @@ pub fn recordings(dir: &Path, generation: &str) -> Result<Vec<Recording>, String
         ));
     }
     let mut set: BTreeMap<(String, BTreeMap<String, String>), Recording> = BTreeMap::new();
-    for door in ["internal", "public"] {
+    for door in ["internal"] {
         for f in json_files(&dir.join(door))? {
             let t = fs::read_to_string(&f).map_err(|e| format!("{}: {e}", f.display()))?;
             let d: Value = serde_json::from_str(&t).map_err(|e| format!("{}: {e}", f.display()))?;

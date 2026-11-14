@@ -51,6 +51,20 @@ pub fn for_device(d: &Device) -> Vec<Alert> {
     if let Some(m) = &d.node {
         out.extend(node_alerts(d, m));
     }
+    if let Some(m) = &d.kernel {
+        out.push(Alert {
+            name: "DeviceKernelErrors",
+            expr: format!(
+                "increase(node_edac_uncorrectable_errors_total{{{m}}}[1h]) > 0 \
+                 or increase(node_edac_correctable_errors_total{{{m}}}[1h]) > 0 \
+                 or node_md_disks{{{m},state=\"failed\"}} > 0 \
+                 or increase(node_vmstat_oom_kill{{{m}}}[15m]) > 0"
+            ),
+            for_: "0m",
+            severity: "warning",
+            summary: "Memory (EDAC), RAID or OOM-kill errors reported by the kernel",
+        });
+    }
     if let Some(h) = &d.heartbeat {
         out.push(Alert {
             name: "DeviceHeartbeatLate",
@@ -65,8 +79,7 @@ pub fn for_device(d: &Device) -> Vec<Alert> {
 
 fn node_alerts(d: &Device, m: &str) -> Vec<Alert> {
     let fs = r#"fstype!~"tmpfs|overlay|squashfs|ramfs|nsfs|proc|devtmpfs|fuse\\..*""#;
-    let guest = matches!(d.class.as_str(), "lxc" | "vm");
-    let mut v = vec![
+    vec![
         Alert {
             name: "DeviceDown",
             expr: format!("up{{{m}}} == 0"),
@@ -119,22 +132,7 @@ fn node_alerts(d: &Device, m: &str) -> Vec<Alert> {
             severity: "warning",
             summary: "More than 1 percent of packets have errors",
         },
-    ];
-    if !guest {
-        v.push(Alert {
-            name: "DeviceKernelErrors",
-            expr: format!(
-                "increase(node_edac_uncorrectable_errors_total{{{m}}}[1h]) > 0 \
-                 or increase(node_edac_correctable_errors_total{{{m}}}[1h]) > 0 \
-                 or node_md_disks{{{m},state=\"failed\"}} > 0 \
-                 or increase(node_vmstat_oom_kill{{{m}}}[15m]) > 0"
-            ),
-            for_: "0m",
-            severity: "warning",
-            summary: "Memory (EDAC), RAID or OOM-kill errors reported by the kernel",
-        });
-    }
-    v
+    ]
 }
 
 pub fn all(r: &Registry) -> Vec<DeviceAlerts> {

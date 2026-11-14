@@ -14,7 +14,7 @@
   "devices": [
     { "name": "srv", "site": "0x2A", "class": "host", "parent": null, "cluster": "k8s.nas", "public": true, "personal": false, "collected": true, "planned": false, "pair": null,
       "topology": { "group": "home", "row": 2, "col": 5 },
-      "readings": { "node": "job=\"node-exporter\",cluster=\"srv\"", "heartbeat": { "matchers": "job=\"watch-alive\"", "deadline_s": 1800 } } },
+      "readings": { "node": "job=\"node-exporter\",cluster=\"srv\"", "kernel": "job=\"node-exporter\",cluster=\"srv\"", "heartbeat": { "matchers": "job=\"watch-alive\"", "deadline_s": 1800 } } },
     { "name": "archlxc", "site": "0x2A", "class": "lxc", "parent": "srv", "cluster": null, "public": false, "personal": false, "collected": true, "planned": false, "pair": null,
       "topology": { "group": "home", "row": 3, "col": 5 },
       "readings": { "heartbeat": { "matchers": "__name__=\"nixdeploy_receiver_recorded_timestamp_seconds\",host=\"archlxc\"", "deadline_s": 900 } } },

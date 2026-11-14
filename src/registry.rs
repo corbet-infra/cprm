@@ -25,6 +25,7 @@ pub struct Device {
     pub collected: bool,
     pub node: Option<String>,
     pub probe: Option<String>,
+    pub kernel: Option<String>,
     pub heartbeat: Option<Heartbeat>,
 }
 
@@ -94,6 +95,7 @@ pub fn parse(text: &str) -> Result<Registry, String> {
             collected: v.get("collected").and_then(Value::as_bool).unwrap_or(false),
             node: rs("node"),
             probe: rs("probe"),
+            kernel: rs("kernel"),
             heartbeat,
         });
     }

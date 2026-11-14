@@ -38,16 +38,16 @@ A device with `collected: false` gets no alert; a device gets only what its read
 | `DeviceDiskFull` | avail/size `< 5` percent and not read-only | 30m | node-mixin `NodeFilesystemAlmostOutOfSpace` critical (5 percent, 30m); virtual filesystems excluded |
 | `DeviceIoSaturated` | `rate(node_pressure_io_waiting_seconds_total[5m]) * 100 > 40` | 15m | not in the mixin (it has none on PSI); our threshold |
 | `DeviceNetErrors` | receive or transmit errors per packet `> 0.01` | 1h | node-mixin `NodeNetworkReceiveErrs` / `NodeNetworkTransmitErrs` (2m rate, 1 percent, 1h) |
-| `DeviceKernelErrors` | EDAC errors in 1h, failed MD disks, OOM kills in 15m | 0 | not in the mixin; node_exporter `edac`, `mdadm`, `vmstat` series. Not for `lxc`/`vm` |
+| `DeviceKernelErrors` | EDAC errors in 1h, failed MD disks, OOM kills in 15m, over `readings.kernel` | 0 | not in the mixin; only for devices with `readings.kernel` |
 | `DeviceHeartbeatLate` | `absent_over_time({heartbeat matchers}[deadline_s])` | 0 | `readings.heartbeat`; the deadline is the window |
 
 Severity: `critical` pages for the classes `host`, `k8s-node`, `cld`, `cloud-vm`, `obs` on `DeviceDown`, `DeviceDiskFull`
 and `DeviceHeartbeatLate`; everything else is `warning` (displayed). Class picks: `cld` has only the probe `DeviceDown`;
-`lxc` and `vm` skip `DeviceKernelErrors`.
+`DeviceKernelErrors` exists only where `readings.kernel` does.
 
 ## Recording rules
 
-One rule per dashboard panel with `corbet.record` (internal and public files), identical ones merged:
+One rule per INTERNAL dashboard panel with `corbet.record` (public panels read the recorded series, contract 3b), identical ones merged:
 `record: corbet:tile:value`, `expr` = `targets[0].expr`, `labels` = `record.labels`. Panels without an expression
 (greyed tiles) and panels that already read `corbet:tile:value` are skipped.
 
@@ -72,11 +72,8 @@ Other nodes push their series, so they have no target.
    `selectors[]` array to `allowlist.json`.
 2. The registry holds no addresses (B8); probe targets are `<device name>.<--target-suffix>` (default `nb.corbet.ch`).
 3. `manifest.json` `files[]` paths are relative to the `prometheus/` directory.
-4. cgrf's public panels read the recorded series (`corbet:tile:value{...}`) instead of the raw expression: cprm skips them
-   (a rule reading itself). Please confirm this is intended.
-5. Internal and public overview tiles share `(screen, tile)` but differ in expression (public counts public devices
-   only, in cgrf's golden files). One series cannot hold both: the internal rule wins and cprm warns on stderr.
-   Needs a decision (a `door` label would be the clean fix, but cmqt then has to know it).
+4. (settled by contract 3b) public panels are not sources; recordings come from internal dashboards only.
+5. (settled by contract 3b) no public/internal clash any more.
 6. Greyed tiles carry `corbet.record` but no expression; cprm records nothing for them.
 7. `DeviceDown` also exists for node-reading devices (`up{M} == 0`), beyond the contract's probe-only `cld` case, since
    the `alive` tile lists it for every device. Whether `up` carries the `node=` label of today's selectors is unverified.

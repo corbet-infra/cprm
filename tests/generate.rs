@@ -46,7 +46,7 @@ fn run() -> (String, BTreeMap<String, String>) {
 fn alert_counts_per_device() {
     let (_, f) = run();
     let a = &f["rules/alerts.yml"];
-    assert_eq!(a.matches("  - alert: ").count(), 44);
+    assert_eq!(a.matches("  - alert: ").count(), 40);
     assert_eq!(a.matches("alert: DeviceHeartbeatLate").count(), 2);
     assert_eq!(a.matches("alert: DeviceDown").count(), 12); // 5 node devices (srv, fra-0..2, vultr) + 7 cld probes
     assert!(!a.contains("elitebook") && !a.contains("e2-micro") && !a.contains("fra-3"));
