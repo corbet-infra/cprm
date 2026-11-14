@@ -15,6 +15,46 @@ use std::process::ExitCode;
 
 const USAGE: &str = "usage: cprm --registry <registry.json> --dashboards <cgrf out dir> --out <dir> [--target-suffix <dns suffix>]\n       cprm obs-gen <obs-gen arguments>";
 
+/// Write the whole output into a fresh directory next to the target, then switch `<out>/prometheus` (a symlink)
+/// to it with one atomic rename; the previous generation directory is removed afterwards. Nothing stale remains.
+fn publish(out: &Path, files: &std::collections::BTreeMap<String, String>) -> Result<(), String> {
+    let e = |p: &Path, x: std::io::Error| format!("{}: {x}", p.display());
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let dir_name = format!("prometheus.{nanos}");
+    let dir = out.join(&dir_name);
+    for (k, text) in files {
+        if k != "manifest.json" {
+            write_atomic(&dir.join(k), text).map_err(|x| e(&dir.join(k), x))?;
+        }
+    }
+    write_atomic(&dir.join("manifest.json"), &files["manifest.json"]).map_err(|x| e(&dir, x))?;
+    let link = out.join("prometheus");
+    let old = match fs::symlink_metadata(&link) {
+        Ok(m) if m.file_type().is_symlink() => fs::read_link(&link).ok().map(|t| out.join(t)),
+        Ok(_) => {
+            // A real directory from an older cprm: move it aside once, then it is swapped like any other.
+            let aside = out.join(format!("prometheus.old.{nanos}"));
+            fs::rename(&link, &aside).map_err(|x| e(&link, x))?;
+            Some(aside)
+        }
+        Err(_) => None,
+    };
+    let tmp = out.join(format!("prometheus.link.{nanos}"));
+    std::os::unix::fs::symlink(&dir_name, &tmp).map_err(|x| e(&tmp, x))?;
+    fs::rename(&tmp, &link).map_err(|x| e(&link, x))?;
+    if let Some(o) = old {
+        let ours = o.parent() == Some(out)
+            && o.file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with("prometheus."));
+        if ours && o != dir {
+            let _ = fs::remove_dir_all(&o);
+        }
+    }
+    Ok(())
+}
+
 fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
     if let Some(p) = path.parent() {
         fs::create_dir_all(p)?;
@@ -89,16 +129,10 @@ pub fn cli(argv: &[String]) -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    // The manifest goes last so a half-written run never looks complete.
-    let mut order: Vec<_> = files
-        .keys()
-        .filter(|k| *k != "manifest.json")
-        .cloned()
-        .collect();
-    order.push("manifest.json".into());
-    for k in order {
-        if let Err(e) = write_atomic(&out.join("prometheus").join(&k), &files[&k]) {
-            eprintln!("cprm: {k}: {e}");
+    match publish(&out, &files) {
+        Ok(()) => {}
+        Err(e) => {
+            eprintln!("cprm: {e}");
             return ExitCode::from(1);
         }
     }

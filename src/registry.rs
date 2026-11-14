@@ -26,6 +26,8 @@ pub struct Device {
     pub node: Option<String>,
     pub probe: Option<String>,
     pub kernel: Option<String>,
+    /// `host:port` the probe targets; absent = `<name>.<suffix>`
+    pub probe_target: Option<String>,
     pub heartbeat: Option<Heartbeat>,
 }
 
@@ -96,6 +98,7 @@ pub fn parse(text: &str) -> Result<Registry, String> {
             node: rs("node"),
             probe: rs("probe"),
             kernel: rs("kernel"),
+            probe_target: rs("probe_target"),
             heartbeat,
         });
     }

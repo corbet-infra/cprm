@@ -15,7 +15,7 @@ use std::path::Path;
 pub const MANIFEST_SCHEMA: &str = "corbet.obs.prometheus/1";
 
 pub struct Options<'a> {
-    /// DNS suffix appended to a device name to form its probe target (the registry holds no addresses, B8)
+    /// fallback DNS suffix: a probe without `readings.probe_target` is `<name>.<suffix>`
     pub target_suffix: &'a str,
 }
 
@@ -102,7 +102,7 @@ fn targets(reg: &registry::Registry, o: &Options) -> BTreeMap<String, String> {
         let labels = json!({ "host_name": d.name, "site": d.site });
         if let Some(job) = d.probe.as_deref().and_then(job_of) {
             jobs.entry(job).or_default().push(
-                json!({ "targets": [format!("{}.{}", d.name, o.target_suffix)], "labels": labels }),
+                json!({ "targets": [d.probe_target.clone().unwrap_or_else(|| format!("{}.{}", d.name, o.target_suffix))], "labels": labels }),
             );
         }
         // The observability box scrapes its own node exporter; every other node pushes (remote write).

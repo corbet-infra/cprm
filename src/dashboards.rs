@@ -28,7 +28,7 @@ fn json_files(dir: &Path) -> Result<Vec<std::path::PathBuf>, String> {
 }
 
 /// Every recording of the internal dashboards (public ones only read the recorded series, contract 3b), identical ones merged, sorted.
-/// Two recordings with the same labels but different expressions would write one series twice: the first wins.
+/// Two recordings with the same labels but different expressions would write one series twice: an error.
 pub fn recordings(dir: &Path, generation: &str) -> Result<Vec<Recording>, String> {
     let manifest = dir.join("manifest.json");
     let text = fs::read_to_string(&manifest).map_err(|e| format!("{}: {e}", manifest.display()))?;
@@ -100,17 +100,14 @@ pub fn recordings(dir: &Path, generation: &str) -> Result<Vec<Recording>, String
                     expr,
                 };
                 match set.get(&(metric.to_string(), labels)) {
-                    // CONTRACT QUESTION: internal and public projections of one tile may differ (the public
-                    // overview counts public devices only) yet share (screen, tile). The internal rule, read
-                    // first, wins; the public variant is dropped with a warning.
                     Some(old) if old.expr != new.expr => {
-                        eprintln!(
-                            "cprm: warning: {}: {:?} already recorded by another door with a different expression; kept {:?}, dropped {:?}",
+                        return Err(format!(
+                            "{}: screen/tile {:?} is recorded by two different expressions: {:?} vs {:?}",
                             f.display(),
                             new.labels,
                             old.expr,
                             new.expr
-                        );
+                        ))
                     }
                     Some(_) => {}
                     None => {

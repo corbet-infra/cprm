@@ -17,8 +17,8 @@ cprm obs-gen --rules vmrules.json --names names.txt [--exclude-alert NAME]... --
 
 Output goes to `<dir>/prometheus/`: `targets/<job>.json`, `rules/alerts.yml`, `rules/recording.yml`, `allowlist.json`,
 `exporters.json`, `manifest.json` (written last). Output is deterministic; `generation` is the SHA-256 of the registry
-bytes, and cprm refuses dashboards carrying another generation. Files are overwritten, never deleted: remove a stale
-`targets/<job>.json` by hand when a job disappears.
+bytes, and cprm refuses dashboards carrying another generation. Each run writes a fresh directory `prometheus.<n>` next to the target and switches the symlink `<dir>/prometheus` to it
+with one atomic rename, then removes the previous directory: no stale files, nothing to clean by hand.
 
 Check: `scripts/check.sh registry.json <dashboards dir>` runs `promtool check rules` and `vmalert -dryRun`; `cargo test`
 runs promtool too when it is on `PATH` (`nix shell nixpkgs#prometheus.cli`; promtool lives in the `cli` output).
@@ -31,8 +31,8 @@ A device with `collected: false` gets no alert; a device gets only what its read
 
 | Alert | Expression (M = the matchers) | for | Origin |
 |---|---|---|---|
-| `DeviceDown` (probe) | `probe_success{M} == 0` | 3m | adapted: blackbox probe |
-| `DeviceDown` (node) | `up{M} == 0` | 5m | mixin-style target-down |
+| `DeviceDown` (probe) | `(probe_success{M} == 0) or absent_over_time(probe_success{M}[5m])` | 3m | adapted: blackbox probe; regex matchers keep no labels in `absent`, the rule's static labels name the device |
+| `DeviceDown` (node) | `(up{M} == 0) or absent(up{M})` | 5m | mixin-style target-down; a dead node leaves only a missing series |
 | `DeviceCpuSaturated` | busy share `> 90` | 15m | node-mixin `NodeCPUHighUsage` (90 percent, 15m) |
 | `DeviceMemoryLow` | `100 - MemAvailable/MemTotal*100 > 90` | 15m | node-mixin `NodeMemoryHighUtilization` (90 percent, 15m) |
 | `DeviceDiskFull` | avail/size `< 5` percent and not read-only | 30m | node-mixin `NodeFilesystemAlmostOutOfSpace` critical (5 percent, 30m); virtual filesystems excluded |
@@ -63,14 +63,14 @@ entry maps are listed as `unmapped_metrics`) and kube-state-metrics `--metric-al
 ## Targets
 
 `targets/<job>.json` (file_sd): one group per probed `cld` device (job from its `probe` matchers, target
-`<name>.<suffix>`) and the `obs` device's own node exporter (`127.0.0.1:9100`); every group has `host_name` and `site`.
+`readings.probe_target`, else `<name>.<--target-suffix>`, default `nb.corbet.ch`) and the `obs` device's own node exporter (`127.0.0.1:9100`); every group has `host_name` and `site`.
 Other nodes push their series, so they have no target.
 
 ## CONTRACT QUESTIONS
 
 1. Nameless heartbeat selectors (`{job="watch-alive"}`) have no metric name for `metrics[]`. cprm adds an optional
    `selectors[]` array to `allowlist.json`.
-2. The registry holds no addresses (B8); probe targets are `<device name>.<--target-suffix>` (default `nb.corbet.ch`).
+2. (settled) probe targets: `readings.probe_target`, else `<device name>.<--target-suffix>`.
 3. `manifest.json` `files[]` paths are relative to the `prometheus/` directory.
 4. (settled by contract 3b) public panels are not sources; recordings come from internal dashboards only.
 5. (settled by contract 3b) no public/internal clash any more.

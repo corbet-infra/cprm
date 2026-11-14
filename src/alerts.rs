@@ -42,7 +42,9 @@ pub fn for_device(d: &Device) -> Vec<Alert> {
     if let Some(m) = &d.probe {
         out.push(Alert {
             name: "DeviceDown",
-            expr: format!("probe_success{{{m}}} == 0"),
+            expr: format!(
+                "(probe_success{{{m}}} == 0) or absent_over_time(probe_success{{{m}}}[5m])"
+            ),
             for_: "3m",
             severity: sev(&d.class),
             summary: "The probe of the device fails",
@@ -82,7 +84,7 @@ fn node_alerts(d: &Device, m: &str) -> Vec<Alert> {
     vec![
         Alert {
             name: "DeviceDown",
-            expr: format!("up{{{m}}} == 0"),
+            expr: format!("(up{{{m}}} == 0) or absent(up{{{m}}})"),
             for_: "5m",
             severity: sev(&d.class),
             summary: "The node exporter of the device cannot be scraped",

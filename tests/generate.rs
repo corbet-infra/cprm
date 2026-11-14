@@ -9,7 +9,9 @@ fn fixtures() -> PathBuf {
 
 /// Copy the dashboard fixtures into a scratch directory, filling in the registry's generation id.
 fn stage(name: &str, generation: &str) -> PathBuf {
-    let dst = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let dst = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}-{n}"));
     let src = fixtures().join("dashboards");
     for entry in [
         "manifest.json",
@@ -159,4 +161,41 @@ fn rule_files_pass_promtool_when_available() {
             String::from_utf8_lossy(&o.stderr)
         );
     }
+}
+
+#[test]
+fn absence_is_covered() {
+    let (_, f) = run();
+    let a = &f["rules/alerts.yml"];
+    assert!(a.contains(r#"(up{job=\"node-fra\",node=\"brh-fra-k8s-0\"} == 0) or absent(up{job=\"node-fra\",node=\"brh-fra-k8s-0\"})"#));
+    assert!(a.contains("absent_over_time(probe_success{job=\\\"bb-seaweedfs\\\",instance=~"));
+}
+
+#[test]
+fn probe_target_and_conflict() {
+    let reg = fs::read_to_string(fixtures().join("registry.json")).unwrap().replace(
+        r#""readings": { "probe": "job=\"bb-seaweedfs\",instance=~\".*cld-0.*\"" }"#,
+        r#""readings": { "probe": "job=\"bb-seaweedfs\",instance=~\".*cld-0.*\"", "probe_target": "10.0.0.1:9000" }"#,
+    );
+    let gen = cprm::gen::generation(reg.as_bytes());
+    let dir = stage("pt", &gen);
+    let f = generate(
+        &reg,
+        &dir,
+        &Options {
+            target_suffix: "x.y",
+        },
+    )
+    .unwrap();
+    assert!(f["targets/bb-seaweedfs.json"].contains("10.0.0.1:9000"));
+    assert!(f["targets/bb-seaweedfs.json"].contains("cld-1.x.y"));
+    // same (screen, tile), different expression, in two internal files: an error
+    let dup = std::fs::read_to_string(dir.join("internal/srv.json"))
+        .unwrap()
+        .replace("\"uid\":\"srv\"", "\"uid\":\"srv2\"")
+        .replace("* 100)\"", "* 99)\"");
+    fs::write(dir.join("internal/srv2.json"), dup).unwrap();
+    let e = generate(&reg, &dir, &Options { target_suffix: "x" }).unwrap_err();
+    assert!(e.contains("two different expressions"), "{e}");
+    fs::remove_file(dir.join("internal/srv2.json")).unwrap();
 }
