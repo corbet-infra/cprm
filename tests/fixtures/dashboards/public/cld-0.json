@@ -1,0 +1,5 @@
+{"uid":"cld-0","title":"cld-0","tags":[],"schemaVersion":39,"links":[],
+ "corbet":{"schema":"corbet.obs.dashboard/1","generation":"@GENERATION@","screen":"cld-0","door":"public","kind":"device","greyed":false},
+ "panels":[{"id":3,"type":"stat","title":"alive","gridPos":{"x":0,"y":0,"w":6,"h":4},"targets":[{"expr":"probe_success{job=\"bb-seaweedfs\",instance=~\".*cld-0.*\"}"}],
+ "fieldConfig":{"defaults":{"unit":"percent","decimals":0,"thresholds":{"mode":"absolute","steps":[{"color":"green","value":null},{"color":"red","value":90}]}}},
+ "corbet":{"tile":"alive","pages":true,"alerts":["DeviceDown"],"record":{"metric":"corbet:tile:value","labels":{"screen":"cld-0","tile":"alive"}}}},{"id":99,"type":"text","title":"note","gridPos":{"x":0,"y":9,"w":6,"h":2},"corbet":{"tile":"note"}}]}

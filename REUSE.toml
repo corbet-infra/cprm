@@ -1,0 +1,24 @@
+version = 1
+
+[[annotations]]
+path = [
+  ".gitignore",
+  "Cargo.lock",
+  "Cargo.toml",
+  "README.md",
+  "LICENSE.md",
+  "LICENSE",
+  "REUSE.toml",
+  "src/**",
+  "scripts/**",
+  "tests/**",
+]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "Julian Y. Richard Corbet"
+SPDX-License-Identifier = "LGPL-3.0-only WITH LGPL-3.0-linking-exception"
+
+[[annotations]]
+path = "LICENSES/**"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "Free Software Foundation, Inc."
+SPDX-License-Identifier = "LGPL-3.0-only"

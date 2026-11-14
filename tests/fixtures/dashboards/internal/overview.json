@@ -1,0 +1,5 @@
+{"uid":"overview","title":"overview","tags":[],"schemaVersion":39,"links":[],
+ "corbet":{"schema":"corbet.obs.dashboard/1","generation":"@GENERATION@","screen":"overview","door":"internal","kind":"device","greyed":false},
+ "panels":[{"id":4,"type":"stat","title":"slo","gridPos":{"x":0,"y":0,"w":6,"h":4},"targets":[{"expr":"histogram_quantile(0.99, sum by (le) (rate(apiserver_request_duration_seconds_bucket{le=~\"0.5|1\",verb!=\"WATCH\"}[5m])))"}],
+ "fieldConfig":{"defaults":{"unit":"percent","decimals":0,"thresholds":{"mode":"absolute","steps":[{"color":"green","value":null},{"color":"red","value":90}]}}},
+ "corbet":{"tile":"slo","pages":false,"alerts":[],"record":{"metric":"corbet:tile:value","labels":{"screen":"overview","tile":"slo"}}}},{"id":99,"type":"text","title":"note","gridPos":{"x":0,"y":9,"w":6,"h":2},"corbet":{"tile":"note"}}]}

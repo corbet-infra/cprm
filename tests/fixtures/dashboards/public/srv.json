@@ -1,0 +1,5 @@
+{"uid":"srv","title":"srv","tags":[],"schemaVersion":39,"links":[],
+ "corbet":{"schema":"corbet.obs.dashboard/1","generation":"@GENERATION@","screen":"srv","door":"public","kind":"device","greyed":false},
+ "panels":[{"id":1,"type":"stat","title":"ram","gridPos":{"x":0,"y":0,"w":6,"h":4},"targets":[{"expr":"100 - (node_memory_MemAvailable_bytes{job=\"node-exporter\",cluster=\"srv\"} / node_memory_MemTotal_bytes{job=\"node-exporter\",cluster=\"srv\"} * 100)"}],
+ "fieldConfig":{"defaults":{"unit":"percent","decimals":0,"thresholds":{"mode":"absolute","steps":[{"color":"green","value":null},{"color":"red","value":90}]}}},
+ "corbet":{"tile":"ram","pages":false,"alerts":["DeviceMemoryLow"],"record":{"metric":"corbet:tile:value","labels":{"screen":"srv","tile":"ram"}}}},{"id":99,"type":"text","title":"note","gridPos":{"x":0,"y":9,"w":6,"h":2},"corbet":{"tile":"note"}}]}

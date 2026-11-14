@@ -1,0 +1,162 @@
+use cprm::gen::{generate, Options};
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+fn fixtures() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures")
+}
+
+/// Copy the dashboard fixtures into a scratch directory, filling in the registry's generation id.
+fn stage(name: &str, generation: &str) -> PathBuf {
+    let dst = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let src = fixtures().join("dashboards");
+    for entry in [
+        "manifest.json",
+        "internal/srv.json",
+        "public/srv.json",
+        "internal/cld-0.json",
+        "public/cld-0.json",
+        "internal/overview.json",
+    ] {
+        let t = fs::read_to_string(src.join(entry)).unwrap();
+        let p = dst.join(entry);
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(p, t.replace("@GENERATION@", generation)).unwrap();
+    }
+    dst
+}
+
+fn run() -> (String, BTreeMap<String, String>) {
+    let reg = fs::read_to_string(fixtures().join("registry.json")).unwrap();
+    let gen = cprm::gen::generation(reg.as_bytes());
+    let dir = stage("ok", &gen);
+    let files = generate(
+        &reg,
+        &dir,
+        &Options {
+            target_suffix: "nb.corbet.ch",
+        },
+    )
+    .unwrap();
+    (gen, files)
+}
+
+#[test]
+fn alert_counts_per_device() {
+    let (_, f) = run();
+    let a = &f["rules/alerts.yml"];
+    assert_eq!(a.matches("  - alert: ").count(), 44);
+    assert_eq!(a.matches("alert: DeviceHeartbeatLate").count(), 2);
+    assert_eq!(a.matches("alert: DeviceDown").count(), 12); // 5 node devices (srv, fra-0..2, vultr) + 7 cld probes
+    assert!(!a.contains("elitebook") && !a.contains("e2-micro") && !a.contains("fra-3"));
+    assert!(a.contains("host_name: \"cld-3\""));
+}
+
+#[test]
+fn recording_is_deduplicated() {
+    let (_, f) = run();
+    assert_eq!(
+        f["rules/recording.yml"]
+            .matches("  - record: corbet:tile:value")
+            .count(),
+        4
+    );
+}
+
+#[test]
+fn allowlist_reads_parsed_selectors() {
+    let (gen, f) = run();
+    let v: serde_json::Value = serde_json::from_str(&f["allowlist.json"]).unwrap();
+    assert_eq!(v["generation"], gen.as_str());
+    let m: Vec<&str> = v["metrics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|x| x.as_str())
+        .collect();
+    for want in [
+        "up",
+        "probe_success",
+        "node_memory_MemAvailable_bytes",
+        "nixdeploy_receiver_recorded_timestamp_seconds",
+        "apiserver_request_duration_seconds_bucket",
+    ] {
+        assert!(m.contains(&want), "{want} missing");
+    }
+    assert!(!m.contains(&"corbet:tile:value"));
+    assert_eq!(
+        v["le_keep"]["apiserver_request_duration_seconds_bucket"],
+        "(?:0.5|1)"
+    );
+    assert_eq!(v["selectors"][0], "{job=\"watch-alive\"}");
+}
+
+#[test]
+fn exporters_and_targets() {
+    let (_, f) = run();
+    let v: serde_json::Value = serde_json::from_str(&f["exporters.json"]).unwrap();
+    let c = &v["classes"]["host"]["node_exporter"];
+    assert_eq!(c["disable_defaults"], true);
+    assert!(c["collectors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|x| x == "pressure"));
+    assert!(v["classes"]["cld"].as_object().unwrap().is_empty());
+    let t: serde_json::Value = serde_json::from_str(&f["targets/bb-seaweedfs.json"]).unwrap();
+    assert_eq!(t.as_array().unwrap().len(), 7);
+    assert_eq!(t[0]["labels"]["host_name"], "cld-0");
+    assert_eq!(t[0]["labels"]["site"], "hel.pmd");
+    assert!(f.contains_key("targets/obs-node.json"));
+    let m: serde_json::Value = serde_json::from_str(&f["manifest.json"]).unwrap();
+    assert_eq!(m["schema"], "corbet.obs.prometheus/1");
+    assert!(m["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|x| x == "rules/alerts.yml"));
+}
+
+#[test]
+fn deterministic() {
+    assert_eq!(run().1, run().1);
+}
+
+#[test]
+fn generation_mismatch_is_an_error() {
+    let reg = fs::read_to_string(fixtures().join("registry.json")).unwrap();
+    let dir = stage("stale", "deadbeef");
+    let e = generate(&reg, &dir, &Options { target_suffix: "x" }).unwrap_err();
+    assert!(e.contains("another registry"), "{e}");
+}
+
+#[test]
+fn rule_files_pass_promtool_when_available() {
+    if std::process::Command::new("promtool")
+        .arg("--version")
+        .output()
+        .is_err()
+    {
+        eprintln!("promtool not on PATH; skipped (see scripts/check.sh)");
+        return;
+    }
+    let (_, f) = run();
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("promtool");
+    fs::create_dir_all(&dir).unwrap();
+    for n in ["rules/alerts.yml", "rules/recording.yml"] {
+        let p = dir.join(n.replace('/', "-"));
+        fs::write(&p, &f[n]).unwrap();
+        let o = std::process::Command::new("promtool")
+            .args(["check", "rules"])
+            .arg(&p)
+            .output()
+            .unwrap();
+        assert!(
+            o.status.success(),
+            "{n}: {}{}",
+            String::from_utf8_lossy(&o.stdout),
+            String::from_utf8_lossy(&o.stderr)
+        );
+    }
+}
