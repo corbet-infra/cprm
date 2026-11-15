@@ -48,8 +48,8 @@ fn run() -> (String, BTreeMap<String, String>) {
 fn alert_counts_per_device() {
     let (_, f) = run();
     let a = &f["rules/alerts.yml"];
-    assert_eq!(a.matches("  - alert: ").count(), 40);
-    assert_eq!(a.matches("alert: DeviceHeartbeatLate").count(), 2);
+    assert_eq!(a.matches("  - alert: ").count(), 41);
+    assert_eq!(a.matches("alert: DeviceHeartbeatLate").count(), 3); // srv: two checks; archlxc: one
     assert_eq!(a.matches("alert: DeviceDown").count(), 12); // 5 node devices (srv, fra-0..2, vultr) + 7 cld probes
     assert!(!a.contains("elitebook") && !a.contains("e2-micro") && !a.contains("fra-3"));
     assert!(a.contains("host_name: \"cld-3\""));
@@ -82,6 +82,7 @@ fn allowlist_reads_parsed_selectors() {
         "probe_success",
         "node_memory_MemAvailable_bytes",
         "nixdeploy_receiver_recorded_timestamp_seconds",
+        "corbet_heartbeat_last_success_timestamp_seconds",
         "apiserver_request_duration_seconds_bucket",
     ] {
         assert!(m.contains(&want), "{want} missing");
@@ -91,7 +92,59 @@ fn allowlist_reads_parsed_selectors() {
         v["le_keep"]["apiserver_request_duration_seconds_bucket"],
         "(?:0.5|1)"
     );
-    assert_eq!(v["selectors"][0], "{job=\"watch-alive\"}");
+    // no nameless selector is left: every heartbeat names its metric
+    assert!(v["selectors"].as_array().map_or(true, |s| s.is_empty()), "{}", v["selectors"]);
+}
+
+#[test]
+fn heartbeat_rules_are_deadline_and_absent() {
+    let (_, f) = run();
+    let a = &f["rules/alerts.yml"];
+    let sel = "corbet_heartbeat_last_success_timestamp_seconds{check=\\\"znapzend-zfs\\\"}";
+    assert!(
+        a.contains(&format!("(time() - {sel} > 86400) or absent({sel})")),
+        "{a}"
+    );
+    assert!(a.contains("5400"));
+}
+
+#[test]
+fn heartbeat_matchers_without_a_metric_name_are_refused() {
+    let r = std::fs::read_to_string(fixtures().join("registry.json")).unwrap();
+    let bad = r.replace(
+        "__name__=\\\"corbet_heartbeat_last_success_timestamp_seconds\\\",check=\\\"watch-alive\\\"",
+        "job=\\\"watch-alive\\\"",
+    );
+    assert_ne!(r, bad);
+    let e = cprm::registry::parse(&bad).unwrap_err();
+    assert!(e.contains("must name the metric"), "{e}");
+}
+
+/// Every selector in every generated rule expression names its metric: a bare `{job="x"}` also matches the
+/// ALERTS series of the rules themselves (the self-masking of the old DeviceHeartbeatLate).
+#[test]
+fn no_generated_selector_lacks_a_metric_name() {
+    let (_, f) = run();
+    let mut seen = 0;
+    for (path, text) in &f {
+        if !path.starts_with("rules/") {
+            continue;
+        }
+        for line in text.lines() {
+            let Some(expr) = line.trim_start().strip_prefix("expr:").or_else(|| line.trim_start().strip_prefix("- expr:")) else { continue };
+            let b = expr.as_bytes();
+            for (i, c) in b.iter().enumerate() {
+                if *c != b'{' {
+                    continue;
+                }
+                seen += 1;
+                let named = i > 0 && (b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'_' || b[i - 1] == b':');
+                let in_name = expr[i + 1..].trim_start().starts_with("__name__");
+                assert!(named || in_name, "selector without a metric name in {path}: {line}");
+            }
+        }
+    }
+    assert!(seen > 20, "the scan saw only {seen} selectors");
 }
 
 #[test]

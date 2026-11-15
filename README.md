@@ -51,7 +51,7 @@ A device with `collected: false` gets no alert; a device gets only what its read
 | `DeviceIoSaturated` | `rate(node_pressure_io_waiting_seconds_total[5m]) * 100 > 40` | 15m | not in the mixin (it has none on PSI); our threshold |
 | `DeviceNetErrors` | receive or transmit errors per packet `> 0.01` | 1h | node-mixin `NodeNetworkReceiveErrs` / `NodeNetworkTransmitErrs` (2m rate, 1 percent, 1h) |
 | `DeviceKernelErrors` | EDAC errors in 1h, failed MD disks, OOM kills in 15m, over `readings.kernel` | 0 | not in the mixin; only for devices with `readings.kernel` |
-| `DeviceHeartbeatLate` | `absent_over_time({heartbeat matchers}[deadline_s])` | 0 | `readings.heartbeat`; the deadline is the window |
+| `DeviceHeartbeatLate` | one rule per heartbeat: `(time() - M{rest} > deadline_s) or absent(M{rest})` | 0 | `readings.heartbeat` (one object or a list); `matchers` must carry `__name__="M"`, the metric is a last-success timestamp |
 
 Severity: `critical` pages for the classes `host`, `k8s-node`, `cld`, `cloud-vm`, `obs` on `DeviceDown`, `DeviceDiskFull`
 and `DeviceHeartbeatLate`; everything else is `warning` (displayed). Class picks: `cld` has only the probe `DeviceDown`;
@@ -80,8 +80,8 @@ Other nodes push their series, so they have no target.
 
 ## CONTRACT QUESTIONS
 
-1. Nameless heartbeat selectors (`{job="watch-alive"}`) have no metric name for `metrics[]`. cprm adds an optional
-   `selectors[]` array to `allowlist.json`.
+1. (settled) heartbeat matchers must name their metric: a nameless selector also matches the ALERTS series of its own rule
+   (it never fired). cprm refuses such a registry; `allowlist.json` `selectors[]` stays for other nameless selectors.
 2. (settled) probe targets: `readings.probe_target`, else `<device name>.<--target-suffix>`.
 3. `manifest.json` `files[]` paths are relative to the `prometheus/` directory.
 4. (settled by contract 3b) public panels are not sources; recordings come from internal dashboards only.

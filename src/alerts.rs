@@ -10,7 +10,7 @@ pub struct Alert {
     pub expr: String,
     pub for_: &'static str,
     pub severity: &'static str,
-    pub summary: &'static str,
+    pub summary: String,
 }
 
 #[derive(Debug, Clone)]
@@ -47,7 +47,7 @@ pub fn for_device(d: &Device) -> Vec<Alert> {
             ),
             for_: "3m",
             severity: sev(&d.class),
-            summary: "The probe of the device fails",
+            summary: "The probe of the device fails".into(),
         });
     }
     if let Some(m) = &d.node {
@@ -64,16 +64,28 @@ pub fn for_device(d: &Device) -> Vec<Alert> {
             ),
             for_: "0m",
             severity: "warning",
-            summary: "Memory (EDAC), RAID or OOM-kill errors reported by the kernel",
+            summary: "Memory (EDAC), RAID or OOM-kill errors reported by the kernel".into(),
         });
     }
-    if let Some(h) = &d.heartbeat {
+    // One rule per heartbeat: late = the last-success timestamp is older than the deadline, or the series is
+    // absent. The selector always names its metric (an unnamed `{job="x"}` selector also matches ALERTS series,
+    // among them the rule's own: the self-masking of the old `absent_over_time` rule).
+    for h in &d.heartbeat {
+        let sel = if h.rest.is_empty() {
+            h.metric.clone()
+        } else {
+            format!("{}{{{}}}", h.metric, h.rest)
+        };
         out.push(Alert {
             name: "DeviceHeartbeatLate",
-            expr: format!("absent_over_time({{{}}}[{}s])", h.matchers, h.deadline_s),
+            expr: format!("(time() - {sel} > {}) or absent({sel})", h.deadline_s),
             for_: "0m",
             severity: sev(&d.class),
-            summary: "No heartbeat sample within the device's deadline",
+            summary: format!(
+                "No heartbeat ({}) within the deadline of {} s",
+                if h.rest.is_empty() { h.metric.as_str() } else { h.rest.as_str() },
+                h.deadline_s
+            ),
         });
     }
     out
@@ -87,7 +99,7 @@ fn node_alerts(d: &Device, m: &str) -> Vec<Alert> {
             expr: format!("(up{{{m}}} == 0) or absent(up{{{m}}})"),
             for_: "5m",
             severity: sev(&d.class),
-            summary: "The node exporter of the device cannot be scraped",
+            summary: "The node exporter of the device cannot be scraped".into(),
         },
         Alert {
             name: "DeviceCpuSaturated",
@@ -96,7 +108,7 @@ fn node_alerts(d: &Device, m: &str) -> Vec<Alert> {
             ),
             for_: "15m",
             severity: "warning",
-            summary: "CPU busy share above 90 percent",
+            summary: "CPU busy share above 90 percent".into(),
         },
         Alert {
             name: "DeviceMemoryLow",
@@ -105,7 +117,7 @@ fn node_alerts(d: &Device, m: &str) -> Vec<Alert> {
             ),
             for_: "15m",
             severity: "warning",
-            summary: "Less than 10 percent of memory available",
+            summary: "Less than 10 percent of memory available".into(),
         },
         Alert {
             name: "DeviceDiskFull",
@@ -115,14 +127,14 @@ fn node_alerts(d: &Device, m: &str) -> Vec<Alert> {
             ),
             for_: "30m",
             severity: sev(&d.class),
-            summary: "A filesystem has less than 5 percent space left",
+            summary: "A filesystem has less than 5 percent space left".into(),
         },
         Alert {
             name: "DeviceIoSaturated",
             expr: format!("rate(node_pressure_io_waiting_seconds_total{{{m}}}[5m]) * 100 > 40"),
             for_: "15m",
             severity: "warning",
-            summary: "I/O pressure (PSI some) above 40 percent",
+            summary: "I/O pressure (PSI some) above 40 percent".into(),
         },
         Alert {
             name: "DeviceNetErrors",
@@ -132,7 +144,7 @@ fn node_alerts(d: &Device, m: &str) -> Vec<Alert> {
             ),
             for_: "1h",
             severity: "warning",
-            summary: "More than 1 percent of packets have errors",
+            summary: "More than 1 percent of packets have errors".into(),
         },
     ]
 }
