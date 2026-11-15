@@ -208,7 +208,8 @@ fn attention_rules_shape() {
     // 5 node devices (srv, fra-0..2, vultr) x 5 rules; probe-only devices (cld) and uncollected devices get none
     assert_eq!(a.matches("  - alert: DeviceAttention\n").count(), 25);
     assert_eq!(a.matches("subsystem: \"cpu\"").count(), 5);
-    assert_eq!(a.matches("subsystem: \"disk\"").count(), 10);
+    assert_eq!(a.matches("subsystem: \"disk-io\"").count(), 5);
+    assert_eq!(a.matches("subsystem: \"disk-space\"").count(), 5);
     assert!(!a.contains("severity"), "attention rules must never page");
     assert!(!a.contains("cld-"));
     assert!(a.contains("kind: \"attention\"") && a.contains("device: \"srv\""));

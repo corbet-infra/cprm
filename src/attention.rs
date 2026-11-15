@@ -10,11 +10,11 @@
 //!   already is above a floor (half the threshold), so a tiny absolute move never draws the eye.
 //!
 //! The expressions are the alert rules' (`alerts.rs`) with the same device matchers; only the windows are shorter (2 minutes of
-//! rate, the periphery scrapes every 30 s). The subsystem names are the focus jobs of the device's Collector: cpu, memory, disk, network.
+//! rate, the periphery scrapes every 30 s). The subsystem names are the focus jobs of the device's Collector: cpu, memory, disk-io (diskstats, pressure), disk-space (filesystem, scraped every 10 s), network.
 
 use crate::registry::Device;
 
-pub const SUBSYSTEMS: [&str; 4] = ["cpu", "memory", "disk", "network"];
+pub const SUBSYSTEMS: [&str; 5] = ["cpu", "memory", "disk-io", "disk-space", "network"];
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Attention {
@@ -74,7 +74,7 @@ pub fn for_device(d: &Device) -> Vec<Attention> {
             summary: "Memory use is heading for the 90 percent alert",
         },
         Attention {
-            subsystem: "disk",
+            subsystem: "disk-space",
             reason: "space",
             // lower bound: alert at 5 percent free; level at 5 / 0.8, fast change = free space predicted below 5 within 4 hours
             expr: format!(
@@ -84,7 +84,7 @@ pub fn for_device(d: &Device) -> Vec<Attention> {
             summary: "A filesystem is heading for the 5 percent free-space alert",
         },
         Attention {
-            subsystem: "disk",
+            subsystem: "disk-io",
             reason: "io",
             expr: upper(&io, 40.0, "5m", 300),
             summary: "I/O pressure is heading for the 40 percent alert",

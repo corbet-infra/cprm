@@ -26,7 +26,7 @@ runs promtool too when it is on `PATH` (`nix shell nixpkgs#prometheus.cli`; prom
 ## Attention rules (foveal collection, charter D64)
 
 `rules/attention.yml` holds, for every collected device that reads a node exporter, one `DeviceAttention` rule per watched
-reading (cpu busy, memory used, disk space, disk I/O pressure, network errors; `subsystem` = cpu | memory | disk | network).
+reading (cpu busy, memory used, disk space, disk I/O pressure, network errors; `subsystem` = cpu | memory | disk-io | disk-space | network).
 A rule fires BEFORE the matching alert: level within 80 percent of the alert's threshold (a lower bound such as free space:
 threshold / 0.8), or a fast change (`predict_linear` over a subquery reaches the threshold within a horizon while the reading is
 already above half of it). Labels: `kind="attention"`, `device`, `host_name`, `site`, `subsystem`, `reason`; no `severity`, so
