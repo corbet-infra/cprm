@@ -23,6 +23,18 @@ with one atomic rename, then removes the previous directory: no stale files, not
 Check: `scripts/check.sh registry.json <dashboards dir>` runs `promtool check rules` and `vmalert -dryRun`; `cargo test`
 runs promtool too when it is on `PATH` (`nix shell nixpkgs#prometheus.cli`; promtool lives in the `cli` output).
 
+## Attention rules (foveal collection, charter D64)
+
+`rules/attention.yml` holds, for every collected device that reads a node exporter, one `DeviceAttention` rule per watched
+reading (cpu busy, memory used, disk space, disk I/O pressure, network errors; `subsystem` = cpu | memory | disk | network).
+A rule fires BEFORE the matching alert: level within 80 percent of the alert's threshold (a lower bound such as free space:
+threshold / 0.8), or a fast change (`predict_linear` over a subquery reaches the threshold within a horizon while the reading is
+already above half of it). Labels: `kind="attention"`, `device`, `host_name`, `site`, `subsystem`, `reason`; no `severity`, so
+Alertmanager's default route drops them. They are evaluated every 15 s. Their firing state (`ALERTS{kind="attention"}`) is what
+the observability box tells the relay, and the relay serves the focus lists the devices' Collectors scrape at 1 s. The file is
+separate on purpose: `alerts.yml`, `recording.yml`, the allow-list, the exporter settings and the targets are byte for byte what
+they were; only `manifest.json` gains the new path.
+
 ## Alerts
 
 Alerts read `registry.json` alone (B9). One group `device.<name>` per device; labels `host_name`, `site` (site code),

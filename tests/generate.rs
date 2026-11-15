@@ -146,7 +146,7 @@ fn rule_files_pass_promtool_when_available() {
     let (_, f) = run();
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("promtool");
     fs::create_dir_all(&dir).unwrap();
-    for n in ["rules/alerts.yml", "rules/recording.yml"] {
+    for n in ["rules/alerts.yml", "rules/recording.yml", "rules/attention.yml"] {
         let p = dir.join(n.replace('/', "-"));
         fs::write(&p, &f[n]).unwrap();
         let o = std::process::Command::new("promtool")
@@ -198,4 +198,56 @@ fn probe_target_and_conflict() {
     let e = generate(&reg, &dir, &Options { target_suffix: "x" }).unwrap_err();
     assert!(e.contains("two different expressions"), "{e}");
     fs::remove_file(dir.join("internal/srv2.json")).unwrap();
+}
+
+#[test]
+fn attention_rules_shape() {
+    let (gen, f) = run();
+    let a = &f["rules/attention.yml"];
+    assert!(a.starts_with(&format!("# generation: {gen}\n")));
+    // 5 node devices (srv, fra-0..2, vultr) x 5 rules; probe-only devices (cld) and uncollected devices get none
+    assert_eq!(a.matches("  - alert: DeviceAttention\n").count(), 25);
+    assert_eq!(a.matches("subsystem: \"cpu\"").count(), 5);
+    assert_eq!(a.matches("subsystem: \"disk\"").count(), 10);
+    assert!(!a.contains("severity"), "attention rules must never page");
+    assert!(!a.contains("cld-"));
+    assert!(a.contains("kind: \"attention\"") && a.contains("device: \"srv\""));
+    // the alert rules do not mention attention, so alerts.yml is unchanged by the new file
+    assert!(!f["rules/alerts.yml"].contains("ttention"));
+    assert!(f["manifest.json"].contains("rules/attention.yml"));
+}
+
+#[test]
+fn attention_fires_before_the_alert_and_on_a_fast_rise() {
+    if std::process::Command::new("promtool").arg("--version").output().is_err() {
+        eprintln!("promtool not on PATH; skipped");
+        return;
+    }
+    let (_, f) = run();
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("attention");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("attention.yml"), &f["rules/attention.yml"]).unwrap();
+    let sel = r#"job="node-exporter",cluster="srv""#;
+    // memory used: A steady 75 percent (above 72, below the 90 alert); B steady 50; C climbing 3 points a minute
+    // (only the srv matcher is used, so the three cases run as three instances of the one device via the instance label)
+    let series = |inst: &str, a: &str| {
+        format!(
+            "  - series: 'node_memory_MemTotal_bytes{{{sel},instance=\"{inst}\"}}'\n    values: '100x40'\n  - series: 'node_memory_MemAvailable_bytes{{{sel},instance=\"{inst}\"}}'\n    values: '{a}'\n"
+        )
+    };
+    let t = format!(
+        "rule_files: [attention.yml]\nevaluation_interval: 30s\ntests:\n- interval: 30s\n  input_series:\n{}{}{}  alert_rule_test:\n  - eval_time: 6m\n    alertname: DeviceAttention\n    exp_alerts:\n    - exp_labels: {{kind: attention, device: srv, host_name: srv, site: home, subsystem: memory, reason: used, job: node-exporter, cluster: srv, instance: hi}}\n      exp_annotations: {{summary: 'srv: Memory use is heading for the 90 percent alert'}}\n    - exp_labels: {{kind: attention, device: srv, host_name: srv, site: home, subsystem: memory, reason: used, job: node-exporter, cluster: srv, instance: rise}}\n      exp_annotations: {{summary: 'srv: Memory use is heading for the 90 percent alert'}}\n",
+        series("hi", "25x40"),
+        series("lo", "50x40"),
+        // available falls 1.5 per 30 s: at 6 minutes used is 68 (below the 72 level) but the line reaches 98 within 10 minutes,
+        // so only the fast-change branch fires
+        series("rise", "50-1.5x40")
+    );
+    fs::write(dir.join("t.yml"), t).unwrap();
+    let o = std::process::Command::new("promtool")
+        .args(["test", "rules"])
+        .arg(dir.join("t.yml"))
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
 }

@@ -2,6 +2,7 @@
 //! cprm: writes every file the Prometheus-compatible engine reads. See README.md.
 
 pub mod alerts;
+pub mod attention;
 pub mod allow;
 pub mod dashboards;
 pub mod exporters;
