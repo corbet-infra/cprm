@@ -567,6 +567,29 @@ fn rule_files_join_the_allowlist_and_every_class() {
     assert_eq!(run_with_rules(&[("empty.json".into(), "{}".into())]), plain);
 }
 
+/// Review 2026-11-16, finding 3: vmalert's own rule files are YAML (`/etc/vmalert-main/rules.yml` is `%YAML 1.1\n--- {}`).
+#[test]
+fn rule_files_may_be_yaml() {
+    let json = run_with_rules(&[("rules.json".into(), fs::read_to_string(fixtures().join("rules.json")).unwrap())]);
+    let yaml = run_with_rules(&[("rules.yaml".into(), fs::read_to_string(fixtures().join("rules.yaml")).unwrap())]);
+    assert_eq!(json, yaml);
+    let (_, plain) = run();
+    for empty in ["%YAML 1.1\n--- {}\n", "", "# nothing\n", "groups: []\n"] {
+        assert_eq!(run_with_rules(&[("rules.yml".into(), empty.into())]), plain, "{empty:?}");
+    }
+    let reg = fs::read_to_string(fixtures().join("registry.json")).unwrap();
+    let gen = cprm::gen::generation(reg.as_bytes());
+    for (bad, want) in [
+        ("groups: [\n", "bad.yml: neither JSON"),
+        ("--- {}\n--- {}\n", "bad.yml: 2 YAML documents"),
+        ("groups:\n- name: g\n  rules:\n  - alert: X\n", "bad.yml: group g, rule X: no string expr"),
+    ] {
+        let f = [("bad.yml".to_string(), bad.to_string())];
+        let e = generate(&reg, &stage("bady", &gen), &Options { target_suffix: "x", rule_files: &f }).unwrap_err();
+        assert!(e.contains(want), "{bad:?}: {e}");
+    }
+}
+
 #[test]
 fn cli_takes_several_rule_files() {
     let reg = fixtures().join("registry.json");

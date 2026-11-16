@@ -23,10 +23,53 @@ pub struct Options<'a> {
     pub rule_files: &'a [(String, String)],
 }
 
-/// Every expression of a Prometheus rule file in JSON (`{"groups":[{"rules":[{"expr": ...}]}]}`, as Nix's toJSONFile writes it),
+/// A YAML document as JSON (the shapes a rule file uses: maps with string keys, lists, scalars).
+fn yaml_to_json(y: &yaml_rust2::Yaml) -> Result<Value, String> {
+    use yaml_rust2::Yaml;
+    Ok(match y {
+        Yaml::Null => Value::Null,
+        Yaml::Boolean(b) => json!(b),
+        Yaml::Integer(i) => json!(i),
+        Yaml::Real(r) => json!(r.parse::<f64>().map_err(|e| format!("number {r}: {e}"))?),
+        Yaml::String(s) => json!(s),
+        Yaml::Array(a) => Value::Array(a.iter().map(yaml_to_json).collect::<Result<_, _>>()?),
+        Yaml::Hash(h) => {
+            let mut m = Map::new();
+            for (k, v) in h {
+                let k = match k {
+                    Yaml::String(s) => s.clone(),
+                    Yaml::Integer(i) => i.to_string(),
+                    Yaml::Boolean(b) => b.to_string(),
+                    other => return Err(format!("unsupported map key {other:?}")),
+                };
+                m.insert(k, yaml_to_json(v)?);
+            }
+            Value::Object(m)
+        }
+        Yaml::Alias(_) | Yaml::BadValue => return Err("unsupported YAML node (alias or bad value)".into()),
+    })
+}
+
+/// A rule file's document: JSON (Nix's toJSONFile), else YAML (vmalert's own files, `%YAML 1.1\n--- {}` included). An empty YAML
+/// stream is an empty rule file; more than one document is refused.
+fn rule_file_value(file: &str, text: &str) -> Result<Value, String> {
+    let json_err = match serde_json::from_str::<Value>(text) {
+        Ok(v) => return Ok(v),
+        Err(e) => e,
+    };
+    let docs = yaml_rust2::YamlLoader::load_from_str(text)
+        .map_err(|e| format!("{file}: neither JSON ({json_err}) nor YAML ({e})"))?;
+    match docs.as_slice() {
+        [] => Ok(json!({})),
+        [d] => yaml_to_json(d).map_err(|e| format!("{file}: YAML: {e}")),
+        _ => Err(format!("{file}: {} YAML documents, a rule file has one", docs.len())),
+    }
+}
+
+/// Every expression of a Prometheus rule file (`{"groups":[{"rules":[{"expr": ...}]}]}`, JSON as Nix's toJSONFile writes it, or YAML),
 /// with a label for errors, and the names its `record` rules write.
 fn rule_file_exprs(file: &str, text: &str) -> Result<(Vec<(String, String)>, BTreeSet<String>), String> {
-    let v: Value = serde_json::from_str(text).map_err(|e| format!("{file}: invalid JSON: {e}"))?;
+    let v = rule_file_value(file, text)?;
     // `{}` is an empty rule file (vmalert's own rules.yml is one); any other document needs groups[]
     if v.as_object().is_some_and(|o| o.is_empty()) {
         return Ok((Vec::new(), BTreeSet::new()));

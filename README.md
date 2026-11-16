@@ -77,8 +77,8 @@ reading the metric names its job (`=` or `=~`), no entry otherwise (a job-scoped
 rule reads: `apiserver_request_total{job="apiserver"}` on srv, not Frankfurt's apiserver job). Series the engine itself
 writes (`ALERTS`, names with a colon) are not listed.
 
-`--rules-file F` (repeatable): a Prometheus rule file in JSON (`{"groups":[{"rules":[{"expr": ...}]}]}`, as Nix's toJSONFile
-writes it; `{}` is an empty one) that the box evaluates besides cprm's own rules (the generic groups, domain rules, the rules
+`--rules-file F` (repeatable): a Prometheus rule file (`{"groups":[{"rules":[{"expr": ...}]}]}`), JSON as Nix's toJSONFile writes it
+or YAML as vmalert reads it (`yaml-rust2`; one document; `{}`, `--- {}` and an empty stream are empty files) that the box evaluates besides cprm's own rules (the generic groups, domain rules, the rules
 ported from Vultr). Every `expr` in it, alert and record alike, joins `allowlist.json` (metrics, `le_keep`, `job_keep`,
 `selectors`) and every class of `exporters.json`, like a non-device screen; names its `record` rules write are not raw series
 and stay out. cprm writes no rule from these files. Without `--rules-file` the output is what it was (golden test). `exporters.json` maps
