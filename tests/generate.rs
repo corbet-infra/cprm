@@ -38,6 +38,7 @@ fn run() -> (String, BTreeMap<String, String>) {
         &dir,
         &Options {
             target_suffix: "nb.corbet.ch",
+            rule_files: &[],
         },
     )
     .unwrap();
@@ -186,7 +187,7 @@ fn deterministic() {
 fn generation_mismatch_is_an_error() {
     let reg = fs::read_to_string(fixtures().join("registry.json")).unwrap();
     let dir = stage("stale", "deadbeef");
-    let e = generate(&reg, &dir, &Options { target_suffix: "x" }).unwrap_err();
+    let e = generate(&reg, &dir, &Options { target_suffix: "x", rule_files: &[] }).unwrap_err();
     assert!(e.contains("another registry"), "{e}");
 }
 
@@ -241,6 +242,7 @@ fn probe_target_and_conflict() {
         &dir,
         &Options {
             target_suffix: "x.y",
+            rule_files: &[],
         },
     )
     .unwrap();
@@ -252,7 +254,7 @@ fn probe_target_and_conflict() {
         .replace("\"uid\":\"srv\"", "\"uid\":\"srv2\"")
         .replace("* 100)\"", "* 99)\"");
     fs::write(dir.join("internal/srv2.json"), dup).unwrap();
-    let e = generate(&reg, &dir, &Options { target_suffix: "x" }).unwrap_err();
+    let e = generate(&reg, &dir, &Options { target_suffix: "x", rule_files: &[] }).unwrap_err();
     assert!(e.contains("two different expressions"), "{e}");
     fs::remove_file(dir.join("internal/srv2.json")).unwrap();
 }
@@ -440,7 +442,7 @@ fn thresholds_come_from_the_registry() {
     let other = reg.replace("\"cpu_busy_pct\": 90", "\"cpu_busy_pct\": 80").replace("\"disk_free_pct\": 5", "\"disk_free_pct\": 10");
     assert_ne!(other, reg);
     let gen = cprm::gen::generation(other.as_bytes());
-    let f = generate(&other, &stage("thr", &gen), &Options { target_suffix: "x" }).unwrap();
+    let f = generate(&other, &stage("thr", &gen), &Options { target_suffix: "x", rule_files: &[] }).unwrap();
     let a = &f["rules/alerts.yml"];
     assert!(a.contains(") * 100 > 80\"") && a.contains("CPU busy share above 80 percent"), "{a}");
     assert!(a.contains("* 100 < 10) unless (node_filesystem_readonly{"), "{a}");
@@ -455,4 +457,103 @@ fn thresholds_come_from_the_registry() {
     assert!(cprm::registry::parse(&typo).unwrap_err().contains("unknown key `io_pressure`"));
     let bad = reg.replace("\"attention_share\": 0.8", "\"attention_share\": 1");
     assert!(cprm::registry::parse(&bad).is_err());
+}
+
+fn golden_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/prometheus")
+}
+
+/// The whole output for the fixture without `--rules-file`, byte for byte (regenerate with UPDATE_GOLDEN=1). Against e461f40 the only
+/// difference is the new `job_keep` key of allowlist.json: the attention rules' reads were a subset of the alerts' already.
+#[test]
+fn golden_without_rule_files() {
+    let (_, out) = run();
+    let dir = golden_dir();
+    if std::env::var_os("UPDATE_GOLDEN").is_some() {
+        for (p, c) in &out {
+            let f = dir.join(p);
+            fs::create_dir_all(f.parent().unwrap()).unwrap();
+            fs::write(f, c).unwrap();
+        }
+    }
+    for (p, c) in &out {
+        let want = fs::read_to_string(dir.join(p)).unwrap_or_else(|_| panic!("missing golden {p}; run with UPDATE_GOLDEN=1"));
+        assert_eq!(&want, c, "golden mismatch: {p}");
+    }
+    fn count(d: &Path) -> usize {
+        fs::read_dir(d).unwrap().map(|e| e.unwrap().path()).map(|p| if p.is_dir() { count(&p) } else { 1 }).sum()
+    }
+    assert_eq!(count(&dir), out.len(), "stale golden files");
+}
+
+fn run_with_rules(rules: &[(String, String)]) -> BTreeMap<String, String> {
+    let reg = fs::read_to_string(fixtures().join("registry.json")).unwrap();
+    let gen = cprm::gen::generation(reg.as_bytes());
+    generate(&reg, &stage("rules", &gen), &Options { target_suffix: "nb.corbet.ch", rule_files: rules }).unwrap()
+}
+
+/// `--rules-file`: the box's other rule files (generic, domain, ported) join the allow-list and every exporter class; what they
+/// record is not a raw series; job-scoped reads keep only their jobs.
+#[test]
+fn rule_files_join_the_allowlist_and_every_class() {
+    let text = fs::read_to_string(fixtures().join("rules.json")).unwrap();
+    let f = run_with_rules(&[("rules.json".into(), text)]);
+    let a: serde_json::Value = serde_json::from_str(&f["allowlist.json"]).unwrap();
+    let m: Vec<&str> = a["metrics"].as_array().unwrap().iter().filter_map(|x| x.as_str()).collect();
+    for want in ["apiserver_request_total", "apiserver_request_sli_duration_seconds_bucket", "drbd_device_state", "node_vmstat_oom_kill"] {
+        assert!(m.contains(&want), "{want} missing");
+    }
+    assert!(!m.contains(&"apiserver_errors_rate"), "recorded in the same file");
+    assert!(!m.iter().any(|x| x.contains(':')));
+    assert_eq!(a["job_keep"]["apiserver_request_total"], "apiserver");
+    assert_eq!(a["job_keep"]["drbd_device_state"], "(?:drbd-.*)");
+    // read without a job by HostOomKill: every job
+    assert!(a["job_keep"].get("node_vmstat_oom_kill").is_none(), "{}", a["job_keep"]);
+    assert_eq!(a["job_keep"]["up"], "node-exporter|node-fra|obs-node");
+    assert_eq!(a["le_keep"]["apiserver_request_sli_duration_seconds_bucket"], "(?:1|5)");
+    assert_eq!(a["selectors"], serde_json::json!(["{job=\"watch-alive\"}"]));
+    // every class, even one whose own rules read no node exporter (cld is probe-only in the fixture)
+    let e: serde_json::Value = serde_json::from_str(&f["exporters.json"]).unwrap();
+    for (class, v) in e["classes"].as_object().unwrap() {
+        let cols = v["node_exporter"]["collectors"].as_array().unwrap_or_else(|| panic!("{class}: no node_exporter"));
+        assert!(cols.iter().any(|c| c == "vmstat"), "{class}: {cols:?}");
+    }
+    // the rule files change nothing but the allow-list and the exporter settings
+    let (_, plain) = run();
+    for (p, c) in &plain {
+        if p != "allowlist.json" && p != "exporters.json" {
+            assert_eq!(&f[p], c, "{p}");
+        }
+    }
+    // a broken file names itself
+    let reg = fs::read_to_string(fixtures().join("registry.json")).unwrap();
+    let gen = cprm::gen::generation(reg.as_bytes());
+    let bad = [("bad.json".to_string(), r#"{"groups":[{"name":"g","rules":[{"alert":"X"}]}]}"#.to_string())];
+    let err = generate(&reg, &stage("bad", &gen), &Options { target_suffix: "x", rule_files: &bad }).unwrap_err();
+    assert!(err.contains("bad.json: group g, rule X"), "{err}");
+    let other = [("registry.json".to_string(), r#"{"schema":"x"}"#.to_string())];
+    let err = generate(&reg, &stage("bad", &gen), &Options { target_suffix: "x", rule_files: &other }).unwrap_err();
+    assert!(err.contains("registry.json: no groups[]"), "{err}");
+    // an empty rule file (`{}`) adds nothing
+    assert_eq!(run_with_rules(&[("empty.json".into(), "{}".into())]), plain);
+}
+
+#[test]
+fn cli_takes_several_rule_files() {
+    let reg = fixtures().join("registry.json");
+    let gen = cprm::gen::generation(&fs::read(&reg).unwrap());
+    let dash = stage("cli", &gen);
+    let out = Path::new(env!("CARGO_TARGET_TMPDIR")).join("cli-out");
+    let _ = fs::create_dir_all(&out);
+    let extra = Path::new(env!("CARGO_TARGET_TMPDIR")).join("extra-rules.json");
+    fs::write(&extra, r#"{"groups":[{"name":"x","rules":[{"alert":"Y","expr":"cnpg_up{job=\"cnpg\"} == 0"}]}]}"#).unwrap();
+    let arg = |p: &Path| p.display().to_string();
+    let argv: Vec<String> = ["cprm", "--registry", &arg(&reg), "--dashboards", &arg(&dash), "--out", &arg(&out),
+        "--rules-file", &arg(&fixtures().join("rules.json")), "--rules-file", &arg(&extra)]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    assert_eq!(cprm::cli(&argv), std::process::ExitCode::SUCCESS);
+    let a = fs::read_to_string(out.join("prometheus/allowlist.json")).unwrap();
+    assert!(a.contains("\"drbd_device_state\"") && a.contains("\"cnpg_up\": \"cnpg\""), "{a}");
 }

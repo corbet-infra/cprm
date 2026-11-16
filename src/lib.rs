@@ -14,7 +14,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: cprm --registry <registry.json> --dashboards <cgrf out dir> --out <dir> [--target-suffix <dns suffix>]\n       cprm obs-gen <obs-gen arguments>";
+const USAGE: &str = "usage: cprm --registry <registry.json> --dashboards <cgrf out dir> --out <dir> [--target-suffix <dns suffix>] [--rules-file <rules.json>]...\n       cprm obs-gen <obs-gen arguments>";
 
 /// Write the whole output into a fresh directory next to the target, then switch `<out>/prometheus` (a symlink)
 /// to it with one atomic rename; the previous generation directory is removed afterwards. Nothing stale remains.
@@ -73,12 +73,29 @@ pub fn cli(argv: &[String]) -> ExitCode {
     }
     let (mut reg, mut dash, mut out) = (None, None, None);
     let mut suffix = "nb.corbet.ch".to_string();
+    let mut rule_files: Vec<(String, String)> = Vec::new();
     let mut i = 1;
     while i < argv.len() {
         let slot = match argv[i].as_str() {
             "--registry" => &mut reg,
             "--dashboards" => &mut dash,
             "--out" => &mut out,
+            "--rules-file" => {
+                i += 1;
+                let Some(p) = argv.get(i) else {
+                    eprintln!("{USAGE}");
+                    return ExitCode::from(2);
+                };
+                match fs::read_to_string(p) {
+                    Ok(t) => rule_files.push((p.clone(), t)),
+                    Err(e) => {
+                        eprintln!("cprm: {p}: {e}");
+                        return ExitCode::from(1);
+                    }
+                }
+                i += 1;
+                continue;
+            }
             "--target-suffix" => {
                 i += 1;
                 match argv.get(i) {
@@ -122,6 +139,7 @@ pub fn cli(argv: &[String]) -> ExitCode {
         &dash,
         &gen::Options {
             target_suffix: &suffix,
+            rule_files: &rule_files,
         },
     ) {
         Ok(f) => f,

@@ -11,7 +11,7 @@ the same inputs (checked byte for byte against the files committed in infra's `c
 ## Use
 
 ```
-cprm --registry registry.json --dashboards <cgrf out dir> --out <dir> [--target-suffix nb.corbet.ch]
+cprm --registry registry.json --dashboards <cgrf out dir> --out <dir> [--target-suffix nb.corbet.ch] [--rules-file rules.json]...
 cprm obs-gen --rules vmrules.json --names names.txt [--exclude-alert NAME]... --out-rules rules.json --out-allowlist allowlist-critical.json
 ```
 
@@ -70,9 +70,18 @@ One rule per INTERNAL dashboard panel with `corbet.record` (public panels read t
 
 ## Allow-list and exporters
 
-`allowlist.json` lists every raw metric name the alert and recording expressions read, found by parsing PromQL with the
+`allowlist.json` lists every raw metric name the alert, attention and recording expressions read, found by parsing PromQL with the
 `promql-parser` crate. `le_keep` keeps obs-gen's rule: a `_bucket` metric keeps only the `le` values every reading
-selector names. Series the engine itself writes (`ALERTS`, names with a colon) are not listed. `exporters.json` maps
+selector names. `job_keep` is the same on the `job` label for every metric: `metric -> "a|b|(?:re)"` when EVERY selector
+reading the metric names its job (`=` or `=~`), no entry otherwise (a job-scoped rule set must not keep a name from jobs no
+rule reads: `apiserver_request_total{job="apiserver"}` on srv, not Frankfurt's apiserver job). Series the engine itself
+writes (`ALERTS`, names with a colon) are not listed.
+
+`--rules-file F` (repeatable): a Prometheus rule file in JSON (`{"groups":[{"rules":[{"expr": ...}]}]}`, as Nix's toJSONFile
+writes it; `{}` is an empty one) that the box evaluates besides cprm's own rules (the generic groups, domain rules, the rules
+ported from Vultr). Every `expr` in it, alert and record alike, joins `allowlist.json` (metrics, `le_keep`, `job_keep`,
+`selectors`) and every class of `exporters.json`, like a non-device screen; names its `record` rules write are not raw series
+and stay out. cprm writes no rule from these files. Without `--rules-file` the output is what it was (golden test). `exporters.json` maps
 the metric names of each class (its devices' alerts, plus the recordings of its screens; site, overview and topology
 recordings count for every class) to node_exporter collectors (`disable_defaults` plus `collectors`; names no table
 entry maps are listed as `unmapped_metrics`) and kube-state-metrics `--metric-allowlist` regexes.

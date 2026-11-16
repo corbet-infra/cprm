@@ -18,6 +18,70 @@ pub const MANIFEST_SCHEMA: &str = "corbet.obs.prometheus/1";
 pub struct Options<'a> {
     /// fallback DNS suffix: a probe without `readings.probe_target` is `<name>.<suffix>`
     pub target_suffix: &'a str,
+    /// `--rules-file`: (name, JSON text) of Prometheus rule files the box evaluates besides cprm's own (the generic, domain and
+    /// ported groups). Their reads join the allow-list and every class of the exporter settings; cprm writes no rule from them.
+    pub rule_files: &'a [(String, String)],
+}
+
+/// Every expression of a Prometheus rule file in JSON (`{"groups":[{"rules":[{"expr": ...}]}]}`, as Nix's toJSONFile writes it),
+/// with a label for errors, and the names its `record` rules write.
+fn rule_file_exprs(file: &str, text: &str) -> Result<(Vec<(String, String)>, BTreeSet<String>), String> {
+    let v: Value = serde_json::from_str(text).map_err(|e| format!("{file}: invalid JSON: {e}"))?;
+    // `{}` is an empty rule file (vmalert's own rules.yml is one); any other document needs groups[]
+    if v.as_object().is_some_and(|o| o.is_empty()) {
+        return Ok((Vec::new(), BTreeSet::new()));
+    }
+    let groups = v
+        .get("groups")
+        .and_then(Value::as_array)
+        .ok_or_else(|| format!("{file}: no groups[]"))?;
+    let (mut exprs, mut recorded) = (Vec::new(), BTreeSet::new());
+    for g in groups {
+        let gname = g.get("name").and_then(Value::as_str).unwrap_or("?");
+        for r in g.get("rules").and_then(Value::as_array).into_iter().flatten() {
+            let rname = r
+                .get("alert")
+                .or_else(|| r.get("record"))
+                .and_then(Value::as_str)
+                .unwrap_or("?");
+            let expr = r
+                .get("expr")
+                .and_then(Value::as_str)
+                .ok_or_else(|| format!("{file}: group {gname}, rule {rname}: no string expr"))?;
+            if let Some(n) = r.get("record").and_then(Value::as_str) {
+                recorded.insert(n.to_string());
+            }
+            exprs.push((format!("{file}: group {gname}, rule {rname}"), expr.to_string()));
+        }
+    }
+    Ok((exprs, recorded))
+}
+
+/// Which exporter class an expression's reads feed.
+enum Feeds<'a> {
+    Class(&'a str),
+    Every,
+}
+
+/// Add one expression's reads to the allow-list and to the exporter classes it feeds.
+fn take(
+    total: &mut allow::Allow,
+    acc: &mut Vec<allow::Read>,
+    by_class: &mut BTreeMap<String, BTreeSet<String>>,
+    expr: &str,
+    feeds: Feeds,
+) -> Result<(), String> {
+    let mut one = allow::Allow::default();
+    allow::add(&mut one, acc, expr)?;
+    total.metrics.extend(one.metrics.iter().cloned());
+    total.selectors.extend(one.selectors);
+    match feeds {
+        Feeds::Class(c) => by_class.entry(c.to_string()).or_default().extend(one.metrics),
+        Feeds::Every => by_class
+            .values_mut()
+            .for_each(|s| s.extend(one.metrics.iter().cloned())),
+    }
+    Ok(())
 }
 
 pub fn generation(registry_bytes: &[u8]) -> String {
@@ -184,40 +248,38 @@ pub fn generate(
         .collect();
     for d in &devs {
         for a in &d.alerts {
-            let mut one = allow::Allow::default();
-            allow::add(&mut one, &mut acc, &a.expr)
+            take(&mut total, &mut acc, &mut by_class, &a.expr, Feeds::Class(&d.device.class))
                 .map_err(|e| format!("{}/{}: {e}", d.device.name, a.name))?;
-            total.metrics.extend(one.metrics.iter().cloned());
-            total.selectors.extend(one.selectors);
-            by_class
-                .entry(d.device.class.clone())
-                .or_default()
-                .extend(one.metrics);
+        }
+    }
+    // The attention rules read what the alerts read today; they are listed anyway, so a reading only they use is never dropped.
+    for d in &reg.devices {
+        for a in attention::for_device(d, &reg.thresholds) {
+            take(&mut total, &mut acc, &mut by_class, &a.expr, Feeds::Class(&d.class))
+                .map_err(|e| format!("{}/attention {}: {e}", d.name, a.subsystem))?;
         }
     }
     for r in &recs {
-        let mut one = allow::Allow::default();
-        allow::add(&mut one, &mut acc, &r.expr)
-            .map_err(|e| format!("recording {:?}: {e}", r.labels))?;
-        total.metrics.extend(one.metrics.iter().cloned());
-        total.selectors.extend(one.selectors);
         // A device screen feeds its own class; any other screen (site, overview, topology) feeds every class.
-        match r
-            .labels
-            .get("screen")
-            .and_then(|s| class_of.get(s.as_str()))
-        {
-            Some(c) => {
-                by_class
-                    .entry((*c).to_string())
-                    .or_default()
-                    .extend(one.metrics);
-            }
-            None => by_class
-                .values_mut()
-                .for_each(|s| s.extend(one.metrics.iter().cloned())),
+        let feeds = match r.labels.get("screen").and_then(|s| class_of.get(s.as_str())) {
+            Some(c) => Feeds::Class(c),
+            None => Feeds::Every,
+        };
+        take(&mut total, &mut acc, &mut by_class, &r.expr, feeds)
+            .map_err(|e| format!("recording {:?}: {e}", r.labels))?;
+    }
+    // The box's other rule files, like a non-device screen: every class. Names they record themselves are not raw series.
+    let mut produced = BTreeSet::new();
+    for (file, text) in o.rule_files {
+        let (exprs, recorded) = rule_file_exprs(file, text)?;
+        produced.extend(recorded);
+        for (at, e) in exprs {
+            take(&mut total, &mut acc, &mut by_class, &e, Feeds::Every).map_err(|x| format!("{at}: {x}"))?;
         }
     }
+    total.metrics.retain(|m| !produced.contains(m));
+    acc.retain(|r| !produced.contains(&r.name));
+    by_class.values_mut().for_each(|s| s.retain(|m| !produced.contains(m)));
     let total = allow::finish(total, acc);
 
     let mut files: BTreeMap<String, String> = BTreeMap::new();
@@ -228,6 +290,7 @@ pub fn generate(
     a.insert("generation".into(), json!(gen));
     a.insert("metrics".into(), json!(total.metrics));
     a.insert("le_keep".into(), json!(total.le_keep));
+    a.insert("job_keep".into(), json!(total.job_keep));
     if !total.selectors.is_empty() {
         a.insert("selectors".into(), json!(total.selectors));
     }

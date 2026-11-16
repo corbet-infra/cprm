@@ -1,0 +1,13 @@
+{
+  "files": [
+    "allowlist.json",
+    "exporters.json",
+    "rules/alerts.yml",
+    "rules/attention.yml",
+    "rules/recording.yml",
+    "targets/bb-seaweedfs.json",
+    "targets/obs-node.json"
+  ],
+  "generation": "248d025759dcb7744edde9f044693f2a23564723baa5ef02206c1cd5dc4e4ab3",
+  "schema": "corbet.obs.prometheus/1"
+}

@@ -1,0 +1,47 @@
+{
+  "generation": "248d025759dcb7744edde9f044693f2a23564723baa5ef02206c1cd5dc4e4ab3",
+  "job_keep": {
+    "node_cpu_seconds_total": "node-exporter|node-fra|obs-node",
+    "node_edac_correctable_errors_total": "node-exporter",
+    "node_edac_uncorrectable_errors_total": "node-exporter",
+    "node_filesystem_avail_bytes": "node-exporter|node-fra|obs-node",
+    "node_filesystem_readonly": "node-exporter|node-fra|obs-node",
+    "node_filesystem_size_bytes": "node-exporter|node-fra|obs-node",
+    "node_md_disks": "node-exporter",
+    "node_memory_MemAvailable_bytes": "node-exporter|node-fra|obs-node",
+    "node_memory_MemTotal_bytes": "node-exporter|node-fra|obs-node",
+    "node_network_receive_errs_total": "node-exporter|node-fra|obs-node",
+    "node_network_receive_packets_total": "node-exporter|node-fra|obs-node",
+    "node_network_transmit_errs_total": "node-exporter|node-fra|obs-node",
+    "node_network_transmit_packets_total": "node-exporter|node-fra|obs-node",
+    "node_pressure_io_waiting_seconds_total": "node-exporter|node-fra|obs-node",
+    "node_vmstat_oom_kill": "node-exporter",
+    "probe_success": "bb-seaweedfs",
+    "up": "node-exporter|node-fra|obs-node"
+  },
+  "le_keep": {
+    "apiserver_request_duration_seconds_bucket": "(?:0.5|1)"
+  },
+  "metrics": [
+    "apiserver_request_duration_seconds_bucket",
+    "corbet_heartbeat_last_success_timestamp_seconds",
+    "nixdeploy_receiver_recorded_timestamp_seconds",
+    "node_cpu_seconds_total",
+    "node_edac_correctable_errors_total",
+    "node_edac_uncorrectable_errors_total",
+    "node_filesystem_avail_bytes",
+    "node_filesystem_readonly",
+    "node_filesystem_size_bytes",
+    "node_md_disks",
+    "node_memory_MemAvailable_bytes",
+    "node_memory_MemTotal_bytes",
+    "node_network_receive_errs_total",
+    "node_network_receive_packets_total",
+    "node_network_transmit_errs_total",
+    "node_network_transmit_packets_total",
+    "node_pressure_io_waiting_seconds_total",
+    "node_vmstat_oom_kill",
+    "probe_success",
+    "up"
+  ]
+}

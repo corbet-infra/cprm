@@ -1,0 +1,65 @@
+[
+  {
+    "labels": {
+      "host_name": "cld-0",
+      "site": "hel.pmd"
+    },
+    "targets": [
+      "cld-0.nb.corbet.ch"
+    ]
+  },
+  {
+    "labels": {
+      "host_name": "cld-1",
+      "site": "hel.pmd"
+    },
+    "targets": [
+      "cld-1.nb.corbet.ch"
+    ]
+  },
+  {
+    "labels": {
+      "host_name": "cld-2",
+      "site": "hel.pmd"
+    },
+    "targets": [
+      "cld-2.nb.corbet.ch"
+    ]
+  },
+  {
+    "labels": {
+      "host_name": "cld-3",
+      "site": "hel.pmd"
+    },
+    "targets": [
+      "cld-3.nb.corbet.ch"
+    ]
+  },
+  {
+    "labels": {
+      "host_name": "cld-4",
+      "site": "hel.pmd"
+    },
+    "targets": [
+      "cld-4.nb.corbet.ch"
+    ]
+  },
+  {
+    "labels": {
+      "host_name": "cld-5",
+      "site": "hel.pmd"
+    },
+    "targets": [
+      "cld-5.nb.corbet.ch"
+    ]
+  },
+  {
+    "labels": {
+      "host_name": "cld-6",
+      "site": "hel.pmd"
+    },
+    "targets": [
+      "cld-6.nb.corbet.ch"
+    ]
+  }
+]

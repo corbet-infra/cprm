@@ -1,0 +1,21 @@
+{
+  "groups": [
+    {
+      "name": "generic",
+      "rules": [
+        { "alert": "HostOomKill", "expr": "increase(node_vmstat_oom_kill[5m]) > 0", "labels": { "severity": "warning" } },
+        { "alert": "ApiserverErrors", "expr": "sum(rate(apiserver_request_total{job=\"apiserver\",code=~\"5..\"}[5m])) / sum(rate(apiserver_request_total{job=\"apiserver\"}[5m])) > 0.05" },
+        { "record": "apiserver_errors_rate", "expr": "sum(rate(apiserver_request_total{job=\"apiserver\",code=~\"5..\"}[5m]))" },
+        { "alert": "ApiserverErrorsHigh", "expr": "apiserver_errors_rate > 1 and on() job:apiserver:up == 1" },
+        { "alert": "SlowRequests", "expr": "histogram_quantile(0.99, rate(apiserver_request_sli_duration_seconds_bucket{job=\"apiserver\",le=~\"1|5\"}[5m])) > 1" }
+      ]
+    },
+    {
+      "name": "domain",
+      "rules": [
+        { "alert": "DrbdDown", "expr": "drbd_device_state{job=~\"drbd-.*\"} == 0" },
+        { "alert": "WatchSilent", "expr": "absent_over_time({job=\"watch-alive\"}[1h])" }
+      ]
+    }
+  ]
+}
