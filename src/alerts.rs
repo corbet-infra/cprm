@@ -91,6 +91,19 @@ pub fn for_device(d: &Device) -> Vec<Alert> {
     out
 }
 
+/// The CPU busy share in percent for the node exporter selector `m`: 1 - idle / number of CPUs, summed over cpu and mode.
+/// The number of CPUs is the larger of the count of `idle` series (one per CPU) and the summed rate of every mode. That covers the three shapes
+/// the fleet sends (2026-11-16): one series per CPU with every mode (archlxc); one series per CPU with only `idle` and `iowait` kept by the
+/// allow-list (Frankfurt, cld), where summing the non-idle modes measured only iowait; and counters already summed over the CPUs per mode
+/// (srv's Collector aggregates node_cpu at the edge), where `avg without (cpu)` averaged nothing and read 32 CPUs as one (30 % busy showed as
+/// 950 %, a false DeviceCpuSaturated).
+pub fn cpu_busy(m: &str) -> String {
+    let idle = format!("sum without (cpu, mode) (rate(node_cpu_seconds_total{{{m},mode=\"idle\"}}[2m]))");
+    let series = format!("count without (cpu, mode) (node_cpu_seconds_total{{{m},mode=\"idle\"}})");
+    let rate = format!("sum without (cpu, mode) (rate(node_cpu_seconds_total{{{m}}}[2m]))");
+    format!("(1 - {idle} / (({series} >= {rate}) or {rate})) * 100")
+}
+
 fn node_alerts(d: &Device, m: &str) -> Vec<Alert> {
     let fs = r#"fstype!~"tmpfs|overlay|squashfs|ramfs|nsfs|proc|devtmpfs|fuse\\..*""#;
     vec![
@@ -103,9 +116,7 @@ fn node_alerts(d: &Device, m: &str) -> Vec<Alert> {
         },
         Alert {
             name: "DeviceCpuSaturated",
-            expr: format!(
-                "sum without (mode) (avg without (cpu) (rate(node_cpu_seconds_total{{{m},mode!=\"idle\"}}[2m]))) * 100 > 90"
-            ),
+            expr: format!("{} > 90", cpu_busy(m)),
             for_: "15m",
             severity: "warning",
             summary: "CPU busy share above 90 percent".into(),

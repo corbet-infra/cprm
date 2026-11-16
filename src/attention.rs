@@ -46,9 +46,7 @@ pub fn for_device(d: &Device) -> Vec<Attention> {
         return Vec::new();
     };
     let fs = r#"fstype!~"tmpfs|overlay|squashfs|ramfs|nsfs|proc|devtmpfs|fuse\\..*""#;
-    let cpu = format!(
-        "sum without (mode) (avg without (cpu) (rate(node_cpu_seconds_total{{{m},mode!=\"idle\"}}[2m]))) * 100"
-    );
+    let cpu = crate::alerts::cpu_busy(m);
     let mem = format!(
         "100 - (node_memory_MemAvailable_bytes{{{m}}} / node_memory_MemTotal_bytes{{{m}}} * 100)"
     );

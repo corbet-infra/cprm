@@ -305,3 +305,14 @@ fn attention_fires_before_the_alert_and_on_a_fast_rise() {
         .unwrap();
     assert!(o.status.success(), "{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
 }
+
+#[test]
+fn cpu_busy_counts_the_cpus() {
+    // 2026-11-16: the busy share must not average over a `cpu` label that may be absent (srv sends counters summed over its CPUs) and must not
+    // sum the non-idle modes (Frankfurt and cld keep only idle and iowait); it is 1 - idle / number of CPUs.
+    let e = cprm::alerts::cpu_busy("job=\"x\"");
+    assert!(!e.contains("avg without (cpu)"), "{e}");
+    assert!(!e.contains("mode!=\"idle\""), "{e}");
+    assert!(e.contains("count without (cpu, mode) (node_cpu_seconds_total{job=\"x\",mode=\"idle\"})"), "{e}");
+    assert!(e.starts_with("(1 - sum without (cpu, mode) (rate(node_cpu_seconds_total{job=\"x\",mode=\"idle\"}[2m]))"), "{e}");
+}
