@@ -87,8 +87,9 @@ impl Thresholds {
         if let Some(k) = o.keys().find(|k| !Self::KEYS.contains(&k.as_str())) {
             return Err(format!("registry: thresholds: unknown key `{k}`"));
         }
-        // Every bound is a number strictly inside its range with at most four decimals: the rules print four (`alerts::num`), cgrf's
-        // tile steps round to four, so a finer value would make the alert and the tile disagree. cgrf applies the same checks.
+        // Every bound is a number strictly inside its range with at most four decimals, so every derived level (a bound times the
+        // attention share) is exact at the eight decimals the rules print (`alerts::num`) and cgrf rounds its tile steps to; a finer
+        // value would make the alert and the tile disagree. cgrf applies the same checks.
         let n = |k: &str, hi: f64| -> Result<f64, String> {
             let x = o
                 .get(k)

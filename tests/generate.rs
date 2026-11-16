@@ -593,6 +593,24 @@ fn thresholds_must_be_printable_and_inside_their_ranges() {
     }
 }
 
+/// Re-check 2026-11-16: derived levels are printed at eight decimals, as cgrf rounds its steps. net_error_ratio 0.001 with
+/// attention_share 0.75 printed "> 0.0008" while the tile turned yellow at 0.075 percent (0.00075).
+#[test]
+fn derived_levels_keep_eight_decimals() {
+    let reg = fs::read_to_string(fixtures().join("registry.json"))
+        .unwrap()
+        .replace("\"net_error_ratio\": 0.01", "\"net_error_ratio\": 0.001")
+        .replace("\"attention_share\": 0.8", "\"attention_share\": 0.75");
+    let gen = cprm::gen::generation(reg.as_bytes());
+    let f = generate(&reg, &stage("eight", &gen), &Options { target_suffix: "x", rule_files: &[] }).unwrap();
+    let at = &f["rules/attention.yml"];
+    assert!(at.contains("[2m])) > 0.00075 or max without (device)"), "{at}");
+    assert!(!at.contains("0.0008"), "{at}");
+    // free space: 5 / 0.75, cgrf's yellow step is 100 - 6.66666667 = 93.33333333 used
+    assert!(at.contains(") < 6.66666667 or (predict_linear("), "{at}");
+    assert!(f["rules/alerts.yml"].contains(" > 0.001 or "), "the bound itself is unchanged");
+}
+
 /// Review 2026-11-16, finding 3: vmalert's own rule files are YAML (`/etc/vmalert-main/rules.yml` is `%YAML 1.1\n--- {}`).
 #[test]
 fn rule_files_may_be_yaml() {

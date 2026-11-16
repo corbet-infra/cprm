@@ -111,9 +111,11 @@ pub fn cpu_busy(m: &str) -> String {
     format!("(1 - {idle} / (({series} >= {rate}) or {rate})) * 100")
 }
 
-/// A number as the rules print it: at most four decimals, no trailing zeros (90, 6.25, 0.008).
+/// A number as the rules print it: at most eight decimals, no trailing zeros (90, 6.25, 0.00075, 6.66666667). The registry's bounds have
+/// at most four decimals and the attention share too, so a product such as the network level 0.001 * 0.75 is exact at eight; a quotient
+/// such as the free-space level 5 / 0.75 is rounded at eight, as cgrf rounds its tile steps (`r8`), so the alert and the tile agree.
 pub fn num(x: f64) -> String {
-    let s = format!("{x:.4}");
+    let s = format!("{x:.8}");
     s.trim_end_matches('0').trim_end_matches('.').to_string()
 }
 
