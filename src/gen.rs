@@ -72,7 +72,7 @@ fn attention_yaml(gen: &str, reg: &registry::Registry) -> String {
     );
     let mut any = false;
     for d in &reg.devices {
-        let rules = attention::for_device(d);
+        let rules = attention::for_device(d, &reg.thresholds);
         if rules.is_empty() {
             continue;
         }

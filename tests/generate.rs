@@ -97,15 +97,19 @@ fn allowlist_reads_parsed_selectors() {
 }
 
 #[test]
-fn heartbeat_rules_are_deadline_and_absent() {
+fn heartbeat_rules_read_the_whole_deadline_window() {
     let (_, f) = run();
     let a = &f["rules/alerts.yml"];
     let sel = "corbet_heartbeat_last_success_timestamp_seconds{check=\\\"znapzend-zfs\\\"}";
     assert!(
-        a.contains(&format!("(time() - {sel} > 86400) or absent({sel})")),
+        a.contains(&format!(
+            "(time() - last_over_time({sel}[86400s]) > 86400) or absent_over_time({sel}[86400s])"
+        )),
         "{a}"
     );
-    assert!(a.contains("5400"));
+    assert!(a.contains("[5400s]) > 5400"));
+    // an instant `absent()` went empty after 5 minutes of transport gap and paged every heartbeat at once
+    assert!(!a.contains("or absent(corbet_heartbeat"), "{a}");
 }
 
 #[test]
@@ -315,4 +319,140 @@ fn cpu_busy_counts_the_cpus() {
     assert!(!e.contains("mode!=\"idle\""), "{e}");
     assert!(e.contains("count without (cpu, mode) (node_cpu_seconds_total{job=\"x\",mode=\"idle\"})"), "{e}");
     assert!(e.starts_with("(1 - sum without (cpu, mode) (rate(node_cpu_seconds_total{job=\"x\",mode=\"idle\"}[2m]))"), "{e}");
+}
+
+fn promtool() -> bool {
+    std::process::Command::new("promtool").arg("--version").output().is_ok()
+}
+
+/// Write the named generated rule files and one promtool unit test file next to them, run `promtool test rules`.
+fn promtool_test(name: &str, f: &BTreeMap<String, String>, rules: &[&str], tests: &str) {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    fs::create_dir_all(&dir).unwrap();
+    let mut files = Vec::new();
+    for r in rules {
+        let n = r.replace('/', "-");
+        fs::write(dir.join(&n), &f[*r]).unwrap();
+        files.push(n);
+    }
+    let t = format!("rule_files: [{}]\nevaluation_interval: 1m\ntests:\n{tests}", files.join(", "));
+    fs::write(dir.join("t.yml"), t).unwrap();
+    let o = std::process::Command::new("promtool")
+        .args(["test", "rules"])
+        .arg(dir.join("t.yml"))
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{name}: {}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+}
+
+/// Finding 2 (2026-11-16): a transport gap is not a late heartbeat; a heartbeat whose value stops moving is; a heartbeat that never arrives is.
+#[test]
+fn heartbeat_survives_a_transport_gap_and_still_catches_late_and_missing() {
+    if !promtool() {
+        eprintln!("promtool not on PATH; skipped");
+        return;
+    }
+    let (_, f) = run();
+    let hb = |check: &str, values: &str| {
+        format!("  - series: 'corbet_heartbeat_last_success_timestamp_seconds{{check=\"{check}\"}}'\n    values: '{values}'\n")
+    };
+    let lbl = "check: watch-alive, host_name: srv, site: home, severity: critical, screen: srv";
+    let archlxc = "host: archlxc, host_name: archlxc, site: home, severity: warning, screen: archlxc";
+    let tests = format!(
+        "- interval: 1m\n  input_series:\n{}{}  alert_rule_test:\n  - eval_time: 25m\n    alertname: DeviceHeartbeatLate\n    exp_alerts:\n    - exp_labels: {{{archlxc}}}\n      exp_annotations: {{summary: 'archlxc: No heartbeat (host=\"archlxc\") within the deadline of 900 s'}}\n\
+- interval: 1m\n  input_series:\n{}{}  alert_rule_test:\n  - eval_time: 100m\n    alertname: DeviceHeartbeatLate\n    exp_alerts:\n    - exp_labels: {{{lbl}}}\n      exp_annotations: {{summary: 'srv: No heartbeat (check=\"watch-alive\") within the deadline of 5400 s'}}\n    - exp_labels: {{{archlxc}}}\n      exp_annotations: {{summary: 'archlxc: No heartbeat (host=\"archlxc\") within the deadline of 900 s'}}\n",
+        // both of srv's heartbeats succeed every minute, then nothing ARRIVES for 20 minutes (the relay, not the sender): no alert for srv
+        hb("watch-alive", "0+60x10 _x20 1860+60x10"),
+        hb("znapzend-zfs", "0+60x10 _x20 1860+60x10"),
+        // watch-alive keeps arriving but stops succeeding (its value stays at 0): late once time() - 0 > 5400 (90 min) and `for` 5m passed
+        hb("watch-alive", "0x120"),
+        hb("znapzend-zfs", "0+60x120"),
+    );
+    // archlxc's heartbeat never arrives in either test: absent over its whole deadline, so it fires in both
+    promtool_test("heartbeat", &f, &["rules/alerts.yml"], &tests);
+}
+
+/// Finding 5: DeviceDiskFull fires where `node_filesystem_readonly` is not collected (Frankfurt, cld) and still skips read-only filesystems
+/// where it is.
+#[test]
+fn disk_full_needs_no_readonly_series_and_skips_read_only_filesystems() {
+    if !promtool() {
+        eprintln!("promtool not on PATH; skipped");
+        return;
+    }
+    let (_, f) = run();
+    let fs = |m: &str, mp: &str, avail: u32, ro: Option<u32>| {
+        let l = format!("{m},fstype=\"ext4\",mountpoint=\"{mp}\"");
+        let mut s = format!(
+            "  - series: 'node_filesystem_avail_bytes{{{l}}}'\n    values: '{avail}x40'\n  - series: 'node_filesystem_size_bytes{{{l}}}'\n    values: '100x40'\n"
+        );
+        if let Some(r) = ro {
+            s += &format!("  - series: 'node_filesystem_readonly{{{l}}}'\n    values: '{r}x40'\n");
+        }
+        s
+    };
+    let fra = r#"job="node-fra",node="brh-fra-k8s-0""#;
+    let srv = r#"job="node-exporter",cluster="srv""#;
+    let tests = format!(
+        "- interval: 1m\n  input_series:\n{}{}{}  alert_rule_test:\n  - eval_time: 35m\n    alertname: DeviceDiskFull\n    exp_alerts:\n\
+    \x20   - exp_labels: {{fstype: ext4, job: node-fra, mountpoint: /, node: brh-fra-k8s-0, host_name: fra-0, site: fra.brh, severity: critical, screen: fra-0}}\n      exp_annotations: {{summary: 'fra-0: A filesystem has less than 5 percent space left'}}\n\
+    \x20   - exp_labels: {{fstype: ext4, job: node-exporter, cluster: srv, mountpoint: /rw, host_name: srv, site: home, severity: critical, screen: srv}}\n      exp_annotations: {{summary: 'srv: A filesystem has less than 5 percent space left'}}\n",
+        fs(fra, "/", 4, None),
+        fs(srv, "/rw", 1, Some(0)),
+        fs(srv, "/ro", 1, Some(1)),
+    );
+    promtool_test("diskfull", &f, &["rules/alerts.yml"], &tests);
+}
+
+/// Finding 6: transmit errors alone draw attention, and two interfaces in trouble at once give one alert, not a duplicate label set.
+#[test]
+fn network_attention_sees_transmit_errors_on_several_interfaces() {
+    if !promtool() {
+        eprintln!("promtool not on PATH; skipped");
+        return;
+    }
+    let (_, f) = run();
+    let m = r#"job="node-fra",node="brh-fra-k8s-0""#;
+    let mut series = String::new();
+    for dev in ["eth0", "eth1"] {
+        for (k, v) in [
+            ("receive_packets", "0+1000x40"),
+            ("receive_errs", "0x40"),
+            ("transmit_packets", "0+1000x40"),
+            ("transmit_errs", "0+20x40"),
+        ] {
+            series += &format!("  - series: 'node_network_{k}_total{{{m},device=\"{dev}\"}}'\n    values: '{v}'\n");
+        }
+    }
+    let tests = format!(
+        "- interval: 30s\n  input_series:\n{series}  alert_rule_test:\n  - eval_time: 10m\n    alertname: DeviceAttention\n    exp_alerts:\n\
+    \x20   - exp_labels: {{kind: attention, device: fra-0, host_name: fra-0, site: fra.brh, subsystem: network, reason: errors, job: node-fra, node: brh-fra-k8s-0}}\n      exp_annotations: {{summary: 'fra-0: Packet error ratio is within 80 percent of the 1 percent alert'}}\n"
+    );
+    promtool_test("netattention", &f, &["rules/attention.yml"], &tests);
+}
+
+/// Finding 14: the bounds come from the registry's `thresholds`, the one table cgrf colours the tiles with.
+#[test]
+fn thresholds_come_from_the_registry() {
+    let reg = fs::read_to_string(fixtures().join("registry.json")).unwrap();
+    let r = cprm::registry::parse(&reg).unwrap();
+    assert_eq!(r.thresholds.cpu_busy_pct, 90.0);
+    let other = reg.replace("\"cpu_busy_pct\": 90", "\"cpu_busy_pct\": 80").replace("\"disk_free_pct\": 5", "\"disk_free_pct\": 10");
+    assert_ne!(other, reg);
+    let gen = cprm::gen::generation(other.as_bytes());
+    let f = generate(&other, &stage("thr", &gen), &Options { target_suffix: "x" }).unwrap();
+    let a = &f["rules/alerts.yml"];
+    assert!(a.contains(") * 100 > 80\"") && a.contains("CPU busy share above 80 percent"), "{a}");
+    assert!(a.contains("* 100 < 10) unless (node_filesystem_readonly{"), "{a}");
+    let at = &f["rules/attention.yml"];
+    assert!(at.contains(") * 100) > 64 or (predict_linear(") && at.contains(") < 12.5 or (predict_linear("), "{at}");
+    // missing table, unknown key, out of range: refused (never a silent default)
+    let start = reg.find("  \"thresholds\"").unwrap();
+    let end = start + reg[start..].find('\n').unwrap() + 1;
+    let none = format!("{}{}", &reg[..start], &reg[end..]);
+    assert!(cprm::registry::parse(&none).unwrap_err().contains("thresholds"));
+    let typo = reg.replace("\"io_pressure_pct\"", "\"io_pressure\"");
+    assert!(cprm::registry::parse(&typo).unwrap_err().contains("unknown key `io_pressure`"));
+    let bad = reg.replace("\"attention_share\": 0.8", "\"attention_share\": 1");
+    assert!(cprm::registry::parse(&bad).is_err());
 }

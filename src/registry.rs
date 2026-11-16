@@ -52,9 +52,71 @@ pub struct Device {
     pub heartbeat: Vec<Heartbeat>,
 }
 
+/// `thresholds`: the bounds of the device alerts, ONE table for the alert rules (cprm) and the tile colours (cgrf, which
+/// reads the same registry). Every key is required and no other key is accepted: a typo never falls back to a default.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Thresholds {
+    /// DeviceCpuSaturated: busy share above this, percent
+    pub cpu_busy_pct: f64,
+    /// DeviceMemoryLow: used share above this, percent
+    pub memory_used_pct: f64,
+    /// DeviceDiskFull: free space below this, percent
+    pub disk_free_pct: f64,
+    /// DeviceIoSaturated: I/O pressure (PSI some) above this, percent
+    pub io_pressure_pct: f64,
+    /// DeviceNetErrors: errors per packet above this, a ratio (receive and transmit each)
+    pub net_error_ratio: f64,
+    /// Attention level (charter D64) as a share of the threshold: `> share * T` for an upper bound, `< T / share` for a lower one
+    pub attention_share: f64,
+}
+
+impl Thresholds {
+    pub const KEYS: [&'static str; 6] = [
+        "cpu_busy_pct",
+        "memory_used_pct",
+        "disk_free_pct",
+        "io_pressure_pct",
+        "net_error_ratio",
+        "attention_share",
+    ];
+
+    fn parse(v: Option<&Value>) -> Result<Thresholds, String> {
+        let o = v
+            .and_then(Value::as_object)
+            .ok_or("registry: missing object `thresholds` (the alert bounds, shared with cgrf)")?;
+        if let Some(k) = o.keys().find(|k| !Self::KEYS.contains(&k.as_str())) {
+            return Err(format!("registry: thresholds: unknown key `{k}`"));
+        }
+        let n = |k: &str, lo: f64, hi: f64| -> Result<f64, String> {
+            let x = o
+                .get(k)
+                .and_then(Value::as_f64)
+                .ok_or_else(|| format!("registry: thresholds.{k} must be a number"))?;
+            if x > lo && x <= hi {
+                Ok(x)
+            } else {
+                Err(format!("registry: thresholds.{k} = {x} is outside ({lo}, {hi}]"))
+            }
+        };
+        let t = Thresholds {
+            cpu_busy_pct: n("cpu_busy_pct", 0.0, 100.0)?,
+            memory_used_pct: n("memory_used_pct", 0.0, 100.0)?,
+            disk_free_pct: n("disk_free_pct", 0.0, 100.0)?,
+            io_pressure_pct: n("io_pressure_pct", 0.0, 100.0)?,
+            net_error_ratio: n("net_error_ratio", 0.0, 1.0)?,
+            attention_share: n("attention_share", 0.0, 1.0)?,
+        };
+        if t.attention_share >= 1.0 {
+            return Err("registry: thresholds.attention_share must be below 1 (attention comes before the alert)".into());
+        }
+        Ok(t)
+    }
+}
+
 #[derive(Debug)]
 pub struct Registry {
     pub devices: Vec<Device>,
+    pub thresholds: Thresholds,
 }
 
 fn s<'a>(v: &'a Value, k: &str) -> Result<&'a str, String> {
@@ -134,5 +196,6 @@ pub fn parse(text: &str) -> Result<Registry, String> {
             heartbeat,
         });
     }
-    Ok(Registry { devices })
+    let thresholds = Thresholds::parse(root.get("thresholds"))?;
+    Ok(Registry { devices, thresholds })
 }

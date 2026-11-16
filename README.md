@@ -45,13 +45,18 @@ A device with `collected: false` gets no alert; a device gets only what its read
 |---|---|---|---|
 | `DeviceDown` (probe) | `(probe_success{M} == 0) or absent_over_time(probe_success{M}[5m])` | 3m | adapted: blackbox probe; regex matchers keep no labels in `absent`, the rule's static labels name the device |
 | `DeviceDown` (node) | `(up{M} == 0) or absent(up{M})` | 5m | mixin-style target-down; a dead node leaves only a missing series |
-| `DeviceCpuSaturated` | busy share `> 90` | 15m | node-mixin `NodeCPUHighUsage` (90 percent, 15m) |
-| `DeviceMemoryLow` | `100 - MemAvailable/MemTotal*100 > 90` | 15m | node-mixin `NodeMemoryHighUtilization` (90 percent, 15m) |
-| `DeviceDiskFull` | avail/size `< 5` percent and not read-only | 30m | node-mixin `NodeFilesystemAlmostOutOfSpace` critical (5 percent, 30m); virtual filesystems excluded |
-| `DeviceIoSaturated` | `rate(node_pressure_io_waiting_seconds_total[5m]) * 100 > 40` | 15m | not in the mixin (it has none on PSI); our threshold |
-| `DeviceNetErrors` | receive or transmit errors per packet `> 0.01` | 1h | node-mixin `NodeNetworkReceiveErrs` / `NodeNetworkTransmitErrs` (2m rate, 1 percent, 1h) |
+| `DeviceCpuSaturated` | busy share (1 - idle / number of CPUs) `> cpu_busy_pct` | 15m | node-mixin `NodeCPUHighUsage` (90 percent, 15m) |
+| `DeviceMemoryLow` | `100 - MemAvailable/MemTotal*100 > memory_used_pct` | 15m | node-mixin `NodeMemoryHighUtilization` (90 percent, 15m) |
+| `DeviceDiskFull` | `(avail/size*100 < disk_free_pct) unless (node_filesystem_readonly == 1)` | 30m | node-mixin `NodeFilesystemAlmostOutOfSpace` critical (5 percent, 30m); virtual filesystems excluded; `unless` keeps every filesystem of a device that does not send `node_filesystem_readonly` |
+| `DeviceIoSaturated` | `rate(node_pressure_io_waiting_seconds_total[5m]) * 100 > io_pressure_pct` | 15m | not in the mixin (it has none on PSI); our threshold |
+| `DeviceNetErrors` | receive or transmit errors per packet `> net_error_ratio`, each direction on its own | 1h | node-mixin `NodeNetworkReceiveErrs` / `NodeNetworkTransmitErrs` (2m rate, 1 percent, 1h) |
 | `DeviceKernelErrors` | EDAC errors in 1h, failed MD disks, OOM kills in 15m, over `readings.kernel` | 0 | not in the mixin; only for devices with `readings.kernel` |
-| `DeviceHeartbeatLate` | one rule per heartbeat: `(time() - M{rest} > deadline_s) or absent(M{rest})` | 0 | `readings.heartbeat` (one object or a list); `matchers` must carry `__name__="M"`, the metric is a last-success timestamp |
+| `DeviceHeartbeatLate` | one rule per heartbeat: `(time() - last_over_time(M{rest}[<d>s]) > d) or absent_over_time(M{rest}[<d>s])`, d = `deadline_s` | 5m | `readings.heartbeat` (one object or a list); `matchers` must carry `__name__="M"`, the metric is a last-success timestamp. The whole deadline window is read, so a transport gap shorter than the deadline is not a late heartbeat. Alertmanager inhibits it while `DeviceDown` fires with the same `host_name` |
+
+Thresholds: the registry's `thresholds` object, every key required, no other key accepted: `cpu_busy_pct`, `memory_used_pct`,
+`disk_free_pct`, `io_pressure_pct`, `net_error_ratio`, `attention_share` (0.8 today: the 90/90/5/40/0.01 of the table and the 80 percent of
+the attention rules). cgrf reads the same table for the tile colours (red at the alert, yellow at the attention level), so a screen and its
+alert never disagree.
 
 Severity: `critical` pages for the classes `host`, `k8s-node`, `cld`, `cloud-vm`, `obs` on `DeviceDown`, `DeviceDiskFull`
 and `DeviceHeartbeatLate`; everything else is `warning` (displayed). Class picks: `cld` has only the probe `DeviceDown`;

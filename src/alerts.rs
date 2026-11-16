@@ -2,7 +2,7 @@
 //! `prometheus/node_exporter` `docs/node-mixin` alerts, adapted to the `Device*` names and filtered by the
 //! device's own `readings` matchers. They read registry.json alone, never cgrf output (B9).
 
-use crate::registry::{Device, Registry};
+use crate::registry::{Device, Registry, Thresholds};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Alert {
@@ -32,9 +32,9 @@ fn sev(class: &str) -> &'static str {
     }
 }
 
-/// The alerts of one device, picked by `class` and by what its `readings` can feed.
+/// The alerts of one device, picked by `class` and by what its `readings` can feed, bounded by the registry's `thresholds`.
 /// A device with `collected: false` gets none.
-pub fn for_device(d: &Device) -> Vec<Alert> {
+pub fn for_device(d: &Device, t: &Thresholds) -> Vec<Alert> {
     let mut out = Vec::new();
     if !d.collected {
         return out;
@@ -51,7 +51,7 @@ pub fn for_device(d: &Device) -> Vec<Alert> {
         });
     }
     if let Some(m) = &d.node {
-        out.extend(node_alerts(d, m));
+        out.extend(node_alerts(d, m, t));
     }
     if let Some(m) = &d.kernel {
         out.push(Alert {
@@ -67,19 +67,18 @@ pub fn for_device(d: &Device) -> Vec<Alert> {
             summary: "Memory (EDAC), RAID or OOM-kill errors reported by the kernel".into(),
         });
     }
-    // One rule per heartbeat: late = the last-success timestamp is older than the deadline, or the series is
-    // absent. The selector always names its metric (an unnamed `{job="x"}` selector also matches ALERTS series,
-    // among them the rule's own: the self-masking of the old `absent_over_time` rule).
+    // One rule per heartbeat: late = the last success is older than the deadline, or no sample at all arrived within the deadline. Both read the
+    // whole deadline window (`last_over_time`, `absent_over_time`), so a transport gap shorter than the deadline (the relay, the box) is not a
+    // late heartbeat: an instant selector went empty after 5 minutes without samples and paged every heartbeat of srv at once (2026-11-16 02:55).
+    // `for` rides out one evaluation that sees a half-written window after a restart. Alertmanager inhibits it while DeviceDown fires with the
+    // same `host_name` (the inhibit rule lives with the box's Alertmanager config).
+    // The selector always names its metric (an unnamed `{job="x"}` selector also matches ALERTS series, among them the rule's own: the
+    // self-masking of the old `absent_over_time` rule).
     for h in &d.heartbeat {
-        let sel = if h.rest.is_empty() {
-            h.metric.clone()
-        } else {
-            format!("{}{{{}}}", h.metric, h.rest)
-        };
         out.push(Alert {
             name: "DeviceHeartbeatLate",
-            expr: format!("(time() - {sel} > {}) or absent({sel})", h.deadline_s),
-            for_: "0m",
+            expr: heartbeat_late(h),
+            for_: "5m",
             severity: sev(&d.class),
             summary: format!(
                 "No heartbeat ({}) within the deadline of {} s",
@@ -104,8 +103,54 @@ pub fn cpu_busy(m: &str) -> String {
     format!("(1 - {idle} / (({series} >= {rate}) or {rate})) * 100")
 }
 
-fn node_alerts(d: &Device, m: &str) -> Vec<Alert> {
-    let fs = r#"fstype!~"tmpfs|overlay|squashfs|ramfs|nsfs|proc|devtmpfs|fuse\\..*""#;
+/// A number as the rules print it: at most four decimals, no trailing zeros (90, 6.25, 0.008).
+pub fn num(x: f64) -> String {
+    let s = format!("{x:.4}");
+    s.trim_end_matches('0').trim_end_matches('.').to_string()
+}
+
+/// Real filesystems: the virtual ones are excluded.
+pub const FS: &str = r#"fstype!~"tmpfs|overlay|squashfs|ramfs|nsfs|proc|devtmpfs|fuse\\..*""#;
+
+/// Memory used, percent, per series of the selector `m`.
+pub fn memory_used(m: &str) -> String {
+    format!("100 - (node_memory_MemAvailable_bytes{{{m}}} / node_memory_MemTotal_bytes{{{m}}} * 100)")
+}
+
+/// Free space, percent, per real filesystem.
+pub fn fs_free(m: &str) -> String {
+    format!("node_filesystem_avail_bytes{{{m},{FS}}} / node_filesystem_size_bytes{{{m},{FS}}} * 100")
+}
+
+/// The read-only filesystems, to be removed with `unless`. A device whose Collector does not keep `node_filesystem_readonly` (Frankfurt and cld
+/// on 2026-11-16) loses nothing: `unless` an empty vector keeps every series, where the old `and ... readonly == 0` join kept none and
+/// DeviceDiskFull could never fire there.
+pub fn readonly(m: &str) -> String {
+    format!("node_filesystem_readonly{{{m},{FS}}} == 1")
+}
+
+/// I/O pressure (PSI some), percent, over `window`.
+pub fn io_pressure(m: &str, window: &str) -> String {
+    format!("rate(node_pressure_io_waiting_seconds_total{{{m}}}[{window}]) * 100")
+}
+
+/// Errors per packet of one direction (`receive` or `transmit`), per interface, over 2 minutes.
+pub fn net_error_ratio(m: &str, dir: &str) -> String {
+    format!("rate(node_network_{dir}_errs_total{{{m}}}[2m]) / rate(node_network_{dir}_packets_total{{{m}}}[2m])")
+}
+
+/// One heartbeat is late: its last success is older than the deadline, or no sample at all arrived within the deadline.
+pub fn heartbeat_late(h: &crate::registry::Heartbeat) -> String {
+    let sel = if h.rest.is_empty() {
+        h.metric.clone()
+    } else {
+        format!("{}{{{}}}", h.metric, h.rest)
+    };
+    let (d, w) = (h.deadline_s, format!("{}s", h.deadline_s));
+    format!("(time() - last_over_time({sel}[{w}]) > {d}) or absent_over_time({sel}[{w}])")
+}
+
+fn node_alerts(d: &Device, m: &str, t: &Thresholds) -> Vec<Alert> {
     vec![
         Alert {
             name: "DeviceDown",
@@ -116,46 +161,43 @@ fn node_alerts(d: &Device, m: &str) -> Vec<Alert> {
         },
         Alert {
             name: "DeviceCpuSaturated",
-            expr: format!("{} > 90", cpu_busy(m)),
+            expr: format!("{} > {}", cpu_busy(m), num(t.cpu_busy_pct)),
             for_: "15m",
             severity: "warning",
-            summary: "CPU busy share above 90 percent".into(),
+            summary: format!("CPU busy share above {} percent", num(t.cpu_busy_pct)),
         },
         Alert {
             name: "DeviceMemoryLow",
-            expr: format!(
-                "100 - (node_memory_MemAvailable_bytes{{{m}}} / node_memory_MemTotal_bytes{{{m}}} * 100) > 90"
-            ),
+            expr: format!("{} > {}", memory_used(m), num(t.memory_used_pct)),
             for_: "15m",
             severity: "warning",
-            summary: "Less than 10 percent of memory available".into(),
+            summary: format!("Less than {} percent of memory available", num(100.0 - t.memory_used_pct)),
         },
         Alert {
             name: "DeviceDiskFull",
-            expr: format!(
-                "node_filesystem_avail_bytes{{{m},{fs}}} / node_filesystem_size_bytes{{{m},{fs}}} * 100 < 5 \
-                 and node_filesystem_readonly{{{m},{fs}}} == 0"
-            ),
+            expr: format!("({} < {}) unless ({})", fs_free(m), num(t.disk_free_pct), readonly(m)),
             for_: "30m",
             severity: sev(&d.class),
-            summary: "A filesystem has less than 5 percent space left".into(),
+            summary: format!("A filesystem has less than {} percent space left", num(t.disk_free_pct)),
         },
         Alert {
             name: "DeviceIoSaturated",
-            expr: format!("rate(node_pressure_io_waiting_seconds_total{{{m}}}[5m]) * 100 > 40"),
+            expr: format!("{} > {}", io_pressure(m, "5m"), num(t.io_pressure_pct)),
             for_: "15m",
             severity: "warning",
-            summary: "I/O pressure (PSI some) above 40 percent".into(),
+            summary: format!("I/O pressure (PSI some) above {} percent", num(t.io_pressure_pct)),
         },
         Alert {
             name: "DeviceNetErrors",
             expr: format!(
-                "rate(node_network_receive_errs_total{{{m}}}[2m]) / rate(node_network_receive_packets_total{{{m}}}[2m]) > 0.01 \
-                 or rate(node_network_transmit_errs_total{{{m}}}[2m]) / rate(node_network_transmit_packets_total{{{m}}}[2m]) > 0.01"
+                "{rx} > {r} or {tx} > {r}",
+                rx = net_error_ratio(m, "receive"),
+                tx = net_error_ratio(m, "transmit"),
+                r = num(t.net_error_ratio)
             ),
             for_: "1h",
             severity: "warning",
-            summary: "More than 1 percent of packets have errors".into(),
+            summary: format!("More than {} percent of packets have errors", num(100.0 * t.net_error_ratio)),
         },
     ]
 }
@@ -165,7 +207,7 @@ pub fn all(r: &Registry) -> Vec<DeviceAlerts> {
         .iter()
         .map(|d| DeviceAlerts {
             device: d.clone(),
-            alerts: for_device(d),
+            alerts: for_device(d, &r.thresholds),
         })
         .filter(|x| !x.alerts.is_empty())
         .collect()

@@ -7,6 +7,7 @@
     { "c": "0x2A", "code": "home", "label": "Home" },
     { "c": "0x3D", "code": "chs.gcp", "label": "Charleston (Google Cloud)" }
   ],
+  "thresholds": { "cpu_busy_pct": 90, "memory_used_pct": 90, "disk_free_pct": 5, "io_pressure_pct": 40, "net_error_ratio": 0.01, "attention_share": 0.8 },
   "clusters": [
     { "name": "k8s.fra.brh", "site": "0x20", "members": ["fra-0", "fra-1", "fra-2"] },
     { "name": "k8s.nas", "site": "0x2A", "members": ["srv"] }
