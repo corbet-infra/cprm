@@ -11,6 +11,8 @@ pub struct Alert {
     pub for_: &'static str,
     pub severity: &'static str,
     pub summary: String,
+    /// static labels beyond `host_name`, `site`, `severity`, `screen` (a heartbeat's own equality matchers, sorted)
+    pub labels: Vec<(String, String)>,
 }
 
 #[derive(Debug, Clone)]
@@ -48,6 +50,7 @@ pub fn for_device(d: &Device, t: &Thresholds) -> Vec<Alert> {
             for_: "3m",
             severity: sev(&d.class),
             summary: "The probe of the device fails".into(),
+            labels: Vec::new(),
         });
     }
     if let Some(m) = &d.node {
@@ -65,13 +68,17 @@ pub fn for_device(d: &Device, t: &Thresholds) -> Vec<Alert> {
             for_: "0m",
             severity: "warning",
             summary: "Memory (EDAC), RAID or OOM-kill errors reported by the kernel".into(),
+            labels: Vec::new(),
         });
     }
-    // One rule per heartbeat: late = the last success is older than the deadline, or no sample at all arrived within the deadline. Both read the
-    // whole deadline window (`last_over_time`, `absent_over_time`), so a transport gap shorter than the deadline (the relay, the box) is not a
-    // late heartbeat: an instant selector went empty after 5 minutes without samples and paged every heartbeat of srv at once (2026-11-16 02:55).
-    // `for` rides out one evaluation that sees a half-written window after a restart. Alertmanager inhibits it while DeviceDown fires with the
-    // same `host_name` (the inhibit rule lives with the box's Alertmanager config).
+    // One rule per heartbeat: late = the newest last success of every series of the heartbeat is older than the deadline, or no sample at all
+    // arrived within the deadline. Both read the whole deadline window (`last_over_time`, `absent_over_time`), so a transport gap shorter than
+    // the deadline (the relay, the box) is not a late heartbeat: an instant selector went empty after 5 minutes without samples and paged every
+    // heartbeat of srv at once (2026-11-16 02:55). `max` over the label sets: a relabelled sender leaves its old series in the window, and that
+    // orphan, stuck at its last success, must not page while the new series is on time. The static labels carry the heartbeat's own equality
+    // matchers (`check`), which `max` drops: two late heartbeats of one device stay two alerts. `for` rides out one evaluation that sees a
+    // half-written window after a restart. The inhibition while DeviceDown fires with the same `host_name` is o11y-box's Alertmanager rule in
+    // infra (it lands with the registry change), not cprm's.
     // The selector always names its metric (an unnamed `{job="x"}` selector also matches ALERTS series, among them the rule's own: the
     // self-masking of the old `absent_over_time` rule).
     for h in &d.heartbeat {
@@ -85,6 +92,7 @@ pub fn for_device(d: &Device, t: &Thresholds) -> Vec<Alert> {
                 if h.rest.is_empty() { h.metric.as_str() } else { h.rest.as_str() },
                 h.deadline_s
             ),
+            labels: heartbeat_labels(h),
         });
     }
     out
@@ -139,15 +147,40 @@ pub fn net_error_ratio(m: &str, dir: &str) -> String {
     format!("rate(node_network_{dir}_errs_total{{{m}}}[2m]) / rate(node_network_{dir}_packets_total{{{m}}}[2m])")
 }
 
-/// One heartbeat is late: its last success is older than the deadline, or no sample at all arrived within the deadline.
-pub fn heartbeat_late(h: &crate::registry::Heartbeat) -> String {
-    let sel = if h.rest.is_empty() {
+fn heartbeat_selector(h: &crate::registry::Heartbeat) -> String {
+    if h.rest.is_empty() {
         h.metric.clone()
     } else {
         format!("{}{{{}}}", h.metric, h.rest)
-    };
+    }
+}
+
+/// One heartbeat is late: the newest last success over all its series is older than the deadline, or no sample at all arrived within the deadline.
+pub fn heartbeat_late(h: &crate::registry::Heartbeat) -> String {
+    let sel = heartbeat_selector(h);
     let (d, w) = (h.deadline_s, format!("{}s", h.deadline_s));
-    format!("(time() - last_over_time({sel}[{w}]) > {d}) or absent_over_time({sel}[{w}])")
+    format!("(time() - max(last_over_time({sel}[{w}])) > {d}) or absent_over_time({sel}[{w}])")
+}
+
+/// The heartbeat's equality matchers (the labels `absent_over_time` would give), as static labels of its rule; the four fixed labels of every
+/// device rule are never overridden.
+pub fn heartbeat_labels(h: &crate::registry::Heartbeat) -> Vec<(String, String)> {
+    use promql_parser::label::MatchOp;
+    use promql_parser::parser::{self, Expr};
+    let Ok(Expr::VectorSelector(v)) = parser::parse(&heartbeat_selector(h)) else {
+        return Vec::new();
+    };
+    let mut l: Vec<(String, String)> = v
+        .matchers
+        .matchers
+        .iter()
+        .filter(|m| matches!(m.op, MatchOp::Equal))
+        .filter(|m| !matches!(m.name.as_str(), "__name__" | "host_name" | "site" | "severity" | "screen"))
+        .map(|m| (m.name.clone(), m.value.clone()))
+        .collect();
+    l.sort();
+    l.dedup();
+    l
 }
 
 fn node_alerts(d: &Device, m: &str, t: &Thresholds) -> Vec<Alert> {
@@ -158,6 +191,7 @@ fn node_alerts(d: &Device, m: &str, t: &Thresholds) -> Vec<Alert> {
             for_: "5m",
             severity: sev(&d.class),
             summary: "The node exporter of the device cannot be scraped".into(),
+            labels: Vec::new(),
         },
         Alert {
             name: "DeviceCpuSaturated",
@@ -165,6 +199,7 @@ fn node_alerts(d: &Device, m: &str, t: &Thresholds) -> Vec<Alert> {
             for_: "15m",
             severity: "warning",
             summary: format!("CPU busy share above {} percent", num(t.cpu_busy_pct)),
+            labels: Vec::new(),
         },
         Alert {
             name: "DeviceMemoryLow",
@@ -172,6 +207,7 @@ fn node_alerts(d: &Device, m: &str, t: &Thresholds) -> Vec<Alert> {
             for_: "15m",
             severity: "warning",
             summary: format!("Less than {} percent of memory available", num(100.0 - t.memory_used_pct)),
+            labels: Vec::new(),
         },
         Alert {
             name: "DeviceDiskFull",
@@ -179,6 +215,7 @@ fn node_alerts(d: &Device, m: &str, t: &Thresholds) -> Vec<Alert> {
             for_: "30m",
             severity: sev(&d.class),
             summary: format!("A filesystem has less than {} percent space left", num(t.disk_free_pct)),
+            labels: Vec::new(),
         },
         Alert {
             name: "DeviceIoSaturated",
@@ -186,6 +223,7 @@ fn node_alerts(d: &Device, m: &str, t: &Thresholds) -> Vec<Alert> {
             for_: "15m",
             severity: "warning",
             summary: format!("I/O pressure (PSI some) above {} percent", num(t.io_pressure_pct)),
+            labels: Vec::new(),
         },
         Alert {
             name: "DeviceNetErrors",
@@ -198,6 +236,7 @@ fn node_alerts(d: &Device, m: &str, t: &Thresholds) -> Vec<Alert> {
             for_: "1h",
             severity: "warning",
             summary: format!("More than {} percent of packets have errors", num(100.0 * t.net_error_ratio)),
+            labels: Vec::new(),
         },
     ]
 }

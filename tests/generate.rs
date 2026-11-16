@@ -104,11 +104,11 @@ fn heartbeat_rules_read_the_whole_deadline_window() {
     let sel = "corbet_heartbeat_last_success_timestamp_seconds{check=\\\"znapzend-zfs\\\"}";
     assert!(
         a.contains(&format!(
-            "(time() - last_over_time({sel}[86400s]) > 86400) or absent_over_time({sel}[86400s])"
+            "(time() - max(last_over_time({sel}[86400s])) > 86400) or absent_over_time({sel}[86400s])"
         )),
         "{a}"
     );
-    assert!(a.contains("[5400s]) > 5400"));
+    assert!(a.contains("[5400s])) > 5400"));
     // an instant `absent()` went empty after 5 minutes of transport gap and paged every heartbeat at once
     assert!(!a.contains("or absent(corbet_heartbeat"), "{a}");
 }
@@ -218,6 +218,10 @@ fn rule_files_pass_promtool_when_available() {
             String::from_utf8_lossy(&o.stdout),
             String::from_utf8_lossy(&o.stderr)
         );
+        // promtool's lint (a warning, exit 0): rules of one group with the same name and labels. srv's heartbeat rules differ by their
+        // static `check` label, so two late heartbeats are two alerts in Alertmanager, not one.
+        let out = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+        assert!(!out.contains("duplicate"), "{n}: {out}");
     }
 }
 
@@ -372,6 +376,31 @@ fn heartbeat_survives_a_transport_gap_and_still_catches_late_and_missing() {
     );
     // archlxc's heartbeat never arrives in either test: absent over its whole deadline, so it fires in both
     promtool_test("heartbeat", &f, &["rules/alerts.yml"], &tests);
+}
+
+/// Review 2026-11-16 (finding 1): a heartbeat whose sender is relabelled leaves its old series in the deadline window, stuck at its last
+/// success; the rule takes the newest last success over all series, so the orphan does not page while the new series is on time.
+#[test]
+fn heartbeat_ignores_an_orphaned_series_after_a_relabel() {
+    if !promtool() {
+        eprintln!("promtool not on PATH; skipped");
+        return;
+    }
+    let (_, f) = run();
+    let s = |labels: &str, values: &str| {
+        format!("  - series: 'corbet_heartbeat_last_success_timestamp_seconds{{{labels}}}'\n    values: '{values}'\n")
+    };
+    let archlxc = "host: archlxc, host_name: archlxc, site: home, severity: warning, screen: archlxc";
+    let tests = format!(
+        "- interval: 1m\n  input_series:\n{}{}{}  alert_rule_test:\n  - eval_time: 100m\n    alertname: DeviceHeartbeatLate\n    exp_alerts:\n    - exp_labels: {{{archlxc}}}\n      exp_annotations: {{summary: 'archlxc: No heartbeat (host=\"archlxc\") within the deadline of 900 s'}}\n",
+        // old label set: last success at 0, the series ends at 30m (the edge relabels it)
+        s("check=\"watch-alive\",instance=\"old\"", "0x30"),
+        // new label set from 31m: the same last success, then a success every minute from 40m
+        s("check=\"watch-alive\",instance=\"new\"", "_x31 0x8 2400+60x80"),
+        s("check=\"znapzend-zfs\"", "0+60x120"),
+    );
+    // at 100m the orphan (value 0) is 6000 s old, beyond watch-alive's 5400 s, and still inside the window; only archlxc (never sent) fires
+    promtool_test("heartbeat-relabel", &f, &["rules/alerts.yml"], &tests);
 }
 
 /// Finding 5: DeviceDiskFull fires where `node_filesystem_readonly` is not collected (Frankfurt, cld) and still skips read-only filesystems

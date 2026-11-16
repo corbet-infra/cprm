@@ -119,6 +119,9 @@ fn alerts_yaml(gen: &str, devs: &[DeviceAlerts]) -> String {
                 a.severity,
                 q(&d.device.name)
             );
+            for (k, v) in &a.labels {
+                s += &format!("      {k}: {}\n", q(v));
+            }
             s += &format!(
                 "    annotations:\n      summary: {}\n",
                 q(&format!("{}: {}", d.device.name, a.summary))

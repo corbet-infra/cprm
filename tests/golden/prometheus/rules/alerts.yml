@@ -73,35 +73,38 @@ groups:
     annotations:
       summary: "srv: Memory (EDAC), RAID or OOM-kill errors reported by the kernel"
   - alert: DeviceHeartbeatLate
-    expr: "(time() - last_over_time(corbet_heartbeat_last_success_timestamp_seconds{check=\"watch-alive\"}[5400s]) > 5400) or absent_over_time(corbet_heartbeat_last_success_timestamp_seconds{check=\"watch-alive\"}[5400s])"
+    expr: "(time() - max(last_over_time(corbet_heartbeat_last_success_timestamp_seconds{check=\"watch-alive\"}[5400s])) > 5400) or absent_over_time(corbet_heartbeat_last_success_timestamp_seconds{check=\"watch-alive\"}[5400s])"
     for: 5m
     labels:
       host_name: "srv"
       site: "home"
       severity: critical
       screen: "srv"
+      check: "watch-alive"
     annotations:
       summary: "srv: No heartbeat (check=\"watch-alive\") within the deadline of 5400 s"
   - alert: DeviceHeartbeatLate
-    expr: "(time() - last_over_time(corbet_heartbeat_last_success_timestamp_seconds{check=\"znapzend-zfs\"}[86400s]) > 86400) or absent_over_time(corbet_heartbeat_last_success_timestamp_seconds{check=\"znapzend-zfs\"}[86400s])"
+    expr: "(time() - max(last_over_time(corbet_heartbeat_last_success_timestamp_seconds{check=\"znapzend-zfs\"}[86400s])) > 86400) or absent_over_time(corbet_heartbeat_last_success_timestamp_seconds{check=\"znapzend-zfs\"}[86400s])"
     for: 5m
     labels:
       host_name: "srv"
       site: "home"
       severity: critical
       screen: "srv"
+      check: "znapzend-zfs"
     annotations:
       summary: "srv: No heartbeat (check=\"znapzend-zfs\") within the deadline of 86400 s"
 - name: "device.archlxc"
   rules:
   - alert: DeviceHeartbeatLate
-    expr: "(time() - last_over_time(nixdeploy_receiver_recorded_timestamp_seconds{host=\"archlxc\"}[900s]) > 900) or absent_over_time(nixdeploy_receiver_recorded_timestamp_seconds{host=\"archlxc\"}[900s])"
+    expr: "(time() - max(last_over_time(nixdeploy_receiver_recorded_timestamp_seconds{host=\"archlxc\"}[900s])) > 900) or absent_over_time(nixdeploy_receiver_recorded_timestamp_seconds{host=\"archlxc\"}[900s])"
     for: 5m
     labels:
       host_name: "archlxc"
       site: "home"
       severity: warning
       screen: "archlxc"
+      host: "archlxc"
     annotations:
       summary: "archlxc: No heartbeat (host=\"archlxc\") within the deadline of 900 s"
 - name: "device.fra-0"
