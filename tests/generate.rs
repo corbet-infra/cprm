@@ -567,6 +567,32 @@ fn rule_files_join_the_allowlist_and_every_class() {
     assert_eq!(run_with_rules(&[("empty.json".into(), "{}".into())]), plain);
 }
 
+/// Review 2026-11-16, finding 9: only bounds the rules and the tiles can both print; the same checks as cgrf's.
+#[test]
+fn thresholds_must_be_printable_and_inside_their_ranges() {
+    let reg = fs::read_to_string(fixtures().join("registry.json")).unwrap();
+    let with = |k: &str, from: &str, to: &str| reg.replace(&format!("\"{k}\": {from}"), &format!("\"{k}\": {to}"));
+    for (k, from, to) in [
+        ("cpu_busy_pct", "90", "100"),
+        ("memory_used_pct", "90", "0"),
+        ("disk_free_pct", "5", "100"),
+        ("io_pressure_pct", "40", "-1"),
+        ("net_error_ratio", "0.01", "1"),
+        ("attention_share", "0.8", "1"),
+        ("disk_free_pct", "5", "0.00001"),
+        ("cpu_busy_pct", "90", "89.123456"),
+        // free-space attention level 5 / 0.04 = 125 percent: always in attention
+        ("attention_share", "0.8", "0.04"),
+    ] {
+        let r = with(k, from, to);
+        assert_ne!(r, reg, "{k}");
+        assert!(cprm::registry::parse(&r).is_err(), "{k} = {to} accepted");
+    }
+    for (k, from, to) in [("cpu_busy_pct", "90", "89.1234"), ("attention_share", "0.8", "0.85"), ("net_error_ratio", "0.01", "0.0005")] {
+        assert!(cprm::registry::parse(&with(k, from, to)).is_ok(), "{k} = {to} refused");
+    }
+}
+
 /// Review 2026-11-16, finding 3: vmalert's own rule files are YAML (`/etc/vmalert-main/rules.yml` is `%YAML 1.1\n--- {}`).
 #[test]
 fn rule_files_may_be_yaml() {

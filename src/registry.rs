@@ -87,27 +87,34 @@ impl Thresholds {
         if let Some(k) = o.keys().find(|k| !Self::KEYS.contains(&k.as_str())) {
             return Err(format!("registry: thresholds: unknown key `{k}`"));
         }
-        let n = |k: &str, lo: f64, hi: f64| -> Result<f64, String> {
+        // Every bound is a number strictly inside its range with at most four decimals: the rules print four (`alerts::num`), cgrf's
+        // tile steps round to four, so a finer value would make the alert and the tile disagree. cgrf applies the same checks.
+        let n = |k: &str, hi: f64| -> Result<f64, String> {
             let x = o
                 .get(k)
                 .and_then(Value::as_f64)
                 .ok_or_else(|| format!("registry: thresholds.{k} must be a number"))?;
-            if x > lo && x <= hi {
-                Ok(x)
-            } else {
-                Err(format!("registry: thresholds.{k} = {x} is outside ({lo}, {hi}]"))
+            if !(x > 0.0 && x < hi) {
+                return Err(format!("registry: thresholds.{k} = {x} is outside (0, {hi})"));
             }
+            if ((x * 1e4).round() / 1e4 - x).abs() > 1e-9 {
+                return Err(format!("registry: thresholds.{k} = {x} has more than four decimals"));
+            }
+            Ok(x)
         };
         let t = Thresholds {
-            cpu_busy_pct: n("cpu_busy_pct", 0.0, 100.0)?,
-            memory_used_pct: n("memory_used_pct", 0.0, 100.0)?,
-            disk_free_pct: n("disk_free_pct", 0.0, 100.0)?,
-            io_pressure_pct: n("io_pressure_pct", 0.0, 100.0)?,
-            net_error_ratio: n("net_error_ratio", 0.0, 1.0)?,
-            attention_share: n("attention_share", 0.0, 1.0)?,
+            cpu_busy_pct: n("cpu_busy_pct", 100.0)?,
+            memory_used_pct: n("memory_used_pct", 100.0)?,
+            disk_free_pct: n("disk_free_pct", 100.0)?,
+            io_pressure_pct: n("io_pressure_pct", 100.0)?,
+            net_error_ratio: n("net_error_ratio", 1.0)?,
+            attention_share: n("attention_share", 1.0)?,
         };
-        if t.attention_share >= 1.0 {
-            return Err("registry: thresholds.attention_share must be below 1 (attention comes before the alert)".into());
+        if t.disk_free_pct / t.attention_share >= 100.0 {
+            return Err(format!(
+                "registry: thresholds: the free-space attention level disk_free_pct / attention_share = {} must be below 100",
+                t.disk_free_pct / t.attention_share
+            ));
         }
         Ok(t)
     }

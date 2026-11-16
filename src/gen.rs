@@ -68,7 +68,9 @@ fn rule_file_value(file: &str, text: &str) -> Result<Value, String> {
 
 /// Every expression of a Prometheus rule file (`{"groups":[{"rules":[{"expr": ...}]}]}`, JSON as Nix's toJSONFile writes it, or YAML),
 /// with a label for errors, and the names its `record` rules write.
-fn rule_file_exprs(file: &str, text: &str) -> Result<(Vec<(String, String)>, BTreeSet<String>), String> {
+type RuleFileReads = (Vec<(String, String)>, BTreeSet<String>);
+
+fn rule_file_exprs(file: &str, text: &str) -> Result<RuleFileReads, String> {
     let v = rule_file_value(file, text)?;
     // `{}` is an empty rule file (vmalert's own rules.yml is one); any other document needs groups[]
     if v.as_object().is_some_and(|o| o.is_empty()) {

@@ -54,8 +54,9 @@ A device with `collected: false` gets no alert; a device gets only what its read
 | `DeviceHeartbeatLate` | one rule per heartbeat: `(time() - max(last_over_time(M{rest}[<d>s])) > d) or absent_over_time(M{rest}[<d>s])`, d = `deadline_s`; static labels = the heartbeat's equality matchers (`check`) | 5m | `readings.heartbeat` (one object or a list); `matchers` must carry `__name__="M"`, the metric is a last-success timestamp. The whole deadline window is read, so a transport gap shorter than the deadline is not a late heartbeat; `max` over the label sets, so the orphaned old series of a relabelled sender does not page. o11y-box's Alertmanager rule in infra (landing with the registry change) inhibits it while `DeviceDown` fires with the same `host_name`; cprm writes no inhibition |
 
 Thresholds: the registry's `thresholds` object, every key required, no other key accepted: `cpu_busy_pct`, `memory_used_pct`,
-`disk_free_pct`, `io_pressure_pct`, `net_error_ratio`, `attention_share` (0.8 today: the 90/90/5/40/0.01 of the table and the 80 percent of
-the attention rules). cgrf reads the same table for the tile colours (red at the alert, yellow at the attention level), so a screen and its
+`disk_free_pct`, `io_pressure_pct` (each in (0, 100)), `net_error_ratio`, `attention_share` (each in (0, 1)); at most four decimals (the
+rules print four, cgrf's steps round to four); `disk_free_pct / attention_share` below 100 (0.8 today: the 90/90/5/40/0.01 of the table
+and the 80 percent of the attention rules). cgrf refuses the same values. cgrf reads the same table for the tile colours (red at the alert, yellow at the attention level), so a screen and its
 alert never disagree.
 
 Severity: `critical` pages for the classes `host`, `k8s-node`, `cld`, `cloud-vm`, `obs` on `DeviceDown`, `DeviceDiskFull`
