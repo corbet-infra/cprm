@@ -46,7 +46,9 @@ fn yaml_to_json(y: &yaml_rust2::Yaml) -> Result<Value, String> {
             }
             Value::Object(m)
         }
-        Yaml::Alias(_) | Yaml::BadValue => return Err("unsupported YAML node (alias or bad value)".into()),
+        Yaml::Alias(_) | Yaml::BadValue => {
+            return Err("unsupported YAML node (alias or bad value)".into())
+        }
     })
 }
 
@@ -62,7 +64,10 @@ fn rule_file_value(file: &str, text: &str) -> Result<Value, String> {
     match docs.as_slice() {
         [] => Ok(json!({})),
         [d] => yaml_to_json(d).map_err(|e| format!("{file}: YAML: {e}")),
-        _ => Err(format!("{file}: {} YAML documents, a rule file has one", docs.len())),
+        _ => Err(format!(
+            "{file}: {} YAML documents, a rule file has one",
+            docs.len()
+        )),
     }
 }
 
@@ -83,7 +88,12 @@ fn rule_file_exprs(file: &str, text: &str) -> Result<RuleFileReads, String> {
     let (mut exprs, mut recorded) = (Vec::new(), BTreeSet::new());
     for g in groups {
         let gname = g.get("name").and_then(Value::as_str).unwrap_or("?");
-        for r in g.get("rules").and_then(Value::as_array).into_iter().flatten() {
+        for r in g
+            .get("rules")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
             let rname = r
                 .get("alert")
                 .or_else(|| r.get("record"))
@@ -96,7 +106,10 @@ fn rule_file_exprs(file: &str, text: &str) -> Result<RuleFileReads, String> {
             if let Some(n) = r.get("record").and_then(Value::as_str) {
                 recorded.insert(n.to_string());
             }
-            exprs.push((format!("{file}: group {gname}, rule {rname}"), expr.to_string()));
+            exprs.push((
+                format!("{file}: group {gname}, rule {rname}"),
+                expr.to_string(),
+            ));
         }
     }
     Ok((exprs, recorded))
@@ -121,7 +134,10 @@ fn take(
     total.metrics.extend(one.metrics.iter().cloned());
     total.selectors.extend(one.selectors);
     match feeds {
-        Feeds::Class(c) => by_class.entry(c.to_string()).or_default().extend(one.metrics),
+        Feeds::Class(c) => by_class
+            .entry(c.to_string())
+            .or_default()
+            .extend(one.metrics),
         Feeds::Every => by_class
             .values_mut()
             .for_each(|s| s.extend(one.metrics.iter().cloned())),
@@ -296,20 +312,36 @@ pub fn generate(
         .collect();
     for d in &devs {
         for a in &d.alerts {
-            take(&mut total, &mut acc, &mut by_class, &a.expr, Feeds::Class(&d.device.class))
-                .map_err(|e| format!("{}/{}: {e}", d.device.name, a.name))?;
+            take(
+                &mut total,
+                &mut acc,
+                &mut by_class,
+                &a.expr,
+                Feeds::Class(&d.device.class),
+            )
+            .map_err(|e| format!("{}/{}: {e}", d.device.name, a.name))?;
         }
     }
     // The attention rules read what the alerts read today; they are listed anyway, so a reading only they use is never dropped.
     for d in &reg.devices {
         for a in attention::for_device(d, &reg.thresholds) {
-            take(&mut total, &mut acc, &mut by_class, &a.expr, Feeds::Class(&d.class))
-                .map_err(|e| format!("{}/attention {}: {e}", d.name, a.subsystem))?;
+            take(
+                &mut total,
+                &mut acc,
+                &mut by_class,
+                &a.expr,
+                Feeds::Class(&d.class),
+            )
+            .map_err(|e| format!("{}/attention {}: {e}", d.name, a.subsystem))?;
         }
     }
     for r in &recs {
         // A device screen feeds its own class; any other screen (site, overview, topology) feeds every class.
-        let feeds = match r.labels.get("screen").and_then(|s| class_of.get(s.as_str())) {
+        let feeds = match r
+            .labels
+            .get("screen")
+            .and_then(|s| class_of.get(s.as_str()))
+        {
             Some(c) => Feeds::Class(c),
             None => Feeds::Every,
         };
@@ -322,12 +354,15 @@ pub fn generate(
         let (exprs, recorded) = rule_file_exprs(file, text)?;
         produced.extend(recorded);
         for (at, e) in exprs {
-            take(&mut total, &mut acc, &mut by_class, &e, Feeds::Every).map_err(|x| format!("{at}: {x}"))?;
+            take(&mut total, &mut acc, &mut by_class, &e, Feeds::Every)
+                .map_err(|x| format!("{at}: {x}"))?;
         }
     }
     total.metrics.retain(|m| !produced.contains(m));
     acc.retain(|r| !produced.contains(&r.name));
-    by_class.values_mut().for_each(|s| s.retain(|m| !produced.contains(m)));
+    by_class
+        .values_mut()
+        .for_each(|s| s.retain(|m| !produced.contains(m)));
     let total = allow::finish(total, acc);
 
     let mut files: BTreeMap<String, String> = BTreeMap::new();

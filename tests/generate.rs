@@ -94,7 +94,11 @@ fn allowlist_reads_parsed_selectors() {
         "(?:0.5|1)"
     );
     // no nameless selector is left: every heartbeat names its metric
-    assert!(v["selectors"].as_array().map_or(true, |s| s.is_empty()), "{}", v["selectors"]);
+    assert!(
+        v["selectors"].as_array().is_none_or(|s| s.is_empty()),
+        "{}",
+        v["selectors"]
+    );
 }
 
 #[test]
@@ -136,16 +140,26 @@ fn no_generated_selector_lacks_a_metric_name() {
             continue;
         }
         for line in text.lines() {
-            let Some(expr) = line.trim_start().strip_prefix("expr:").or_else(|| line.trim_start().strip_prefix("- expr:")) else { continue };
+            let Some(expr) = line
+                .trim_start()
+                .strip_prefix("expr:")
+                .or_else(|| line.trim_start().strip_prefix("- expr:"))
+            else {
+                continue;
+            };
             let b = expr.as_bytes();
             for (i, c) in b.iter().enumerate() {
                 if *c != b'{' {
                     continue;
                 }
                 seen += 1;
-                let named = i > 0 && (b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'_' || b[i - 1] == b':');
+                let named = i > 0
+                    && (b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'_' || b[i - 1] == b':');
                 let in_name = expr[i + 1..].trim_start().starts_with("__name__");
-                assert!(named || in_name, "selector without a metric name in {path}: {line}");
+                assert!(
+                    named || in_name,
+                    "selector without a metric name in {path}: {line}"
+                );
             }
         }
     }
@@ -187,7 +201,15 @@ fn deterministic() {
 fn generation_mismatch_is_an_error() {
     let reg = fs::read_to_string(fixtures().join("registry.json")).unwrap();
     let dir = stage("stale", "deadbeef");
-    let e = generate(&reg, &dir, &Options { target_suffix: "x", rule_files: &[] }).unwrap_err();
+    let e = generate(
+        &reg,
+        &dir,
+        &Options {
+            target_suffix: "x",
+            rule_files: &[],
+        },
+    )
+    .unwrap_err();
     assert!(e.contains("another registry"), "{e}");
 }
 
@@ -204,7 +226,11 @@ fn rule_files_pass_promtool_when_available() {
     let (_, f) = run();
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("promtool");
     fs::create_dir_all(&dir).unwrap();
-    for n in ["rules/alerts.yml", "rules/recording.yml", "rules/attention.yml"] {
+    for n in [
+        "rules/alerts.yml",
+        "rules/recording.yml",
+        "rules/attention.yml",
+    ] {
         let p = dir.join(n.replace('/', "-"));
         fs::write(&p, &f[n]).unwrap();
         let o = std::process::Command::new("promtool")
@@ -220,7 +246,11 @@ fn rule_files_pass_promtool_when_available() {
         );
         // promtool's lint (a warning, exit 0): rules of one group with the same name and labels. srv's heartbeat rules differ by their
         // static `check` label, so two late heartbeats are two alerts in Alertmanager, not one.
-        let out = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+        let out = format!(
+            "{}{}",
+            String::from_utf8_lossy(&o.stdout),
+            String::from_utf8_lossy(&o.stderr)
+        );
         assert!(!out.contains("duplicate"), "{n}: {out}");
     }
 }
@@ -258,7 +288,15 @@ fn probe_target_and_conflict() {
         .replace("\"uid\":\"srv\"", "\"uid\":\"srv2\"")
         .replace("* 100)\"", "* 99)\"");
     fs::write(dir.join("internal/srv2.json"), dup).unwrap();
-    let e = generate(&reg, &dir, &Options { target_suffix: "x", rule_files: &[] }).unwrap_err();
+    let e = generate(
+        &reg,
+        &dir,
+        &Options {
+            target_suffix: "x",
+            rule_files: &[],
+        },
+    )
+    .unwrap_err();
     assert!(e.contains("two different expressions"), "{e}");
     fs::remove_file(dir.join("internal/srv2.json")).unwrap();
 }
@@ -283,7 +321,11 @@ fn attention_rules_shape() {
 
 #[test]
 fn attention_fires_before_the_alert_and_on_a_fast_rise() {
-    if std::process::Command::new("promtool").arg("--version").output().is_err() {
+    if std::process::Command::new("promtool")
+        .arg("--version")
+        .output()
+        .is_err()
+    {
         eprintln!("promtool not on PATH; skipped");
         return;
     }
@@ -313,7 +355,12 @@ fn attention_fires_before_the_alert_and_on_a_fast_rise() {
         .arg(dir.join("t.yml"))
         .output()
         .unwrap();
-    assert!(o.status.success(), "{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+    assert!(
+        o.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&o.stdout),
+        String::from_utf8_lossy(&o.stderr)
+    );
 }
 
 #[test]
@@ -323,12 +370,18 @@ fn cpu_busy_counts_the_cpus() {
     let e = cprm::alerts::cpu_busy("job=\"x\"");
     assert!(!e.contains("avg without (cpu)"), "{e}");
     assert!(!e.contains("mode!=\"idle\""), "{e}");
-    assert!(e.contains("count without (cpu, mode) (node_cpu_seconds_total{job=\"x\",mode=\"idle\"})"), "{e}");
+    assert!(
+        e.contains("count without (cpu, mode) (node_cpu_seconds_total{job=\"x\",mode=\"idle\"})"),
+        "{e}"
+    );
     assert!(e.starts_with("(1 - sum without (cpu, mode) (rate(node_cpu_seconds_total{job=\"x\",mode=\"idle\"}[2m]))"), "{e}");
 }
 
 fn promtool() -> bool {
-    std::process::Command::new("promtool").arg("--version").output().is_ok()
+    std::process::Command::new("promtool")
+        .arg("--version")
+        .output()
+        .is_ok()
 }
 
 /// Write the named generated rule files and one promtool unit test file next to them, run `promtool test rules`.
@@ -341,14 +394,22 @@ fn promtool_test(name: &str, f: &BTreeMap<String, String>, rules: &[&str], tests
         fs::write(dir.join(&n), &f[*r]).unwrap();
         files.push(n);
     }
-    let t = format!("rule_files: [{}]\nevaluation_interval: 1m\ntests:\n{tests}", files.join(", "));
+    let t = format!(
+        "rule_files: [{}]\nevaluation_interval: 1m\ntests:\n{tests}",
+        files.join(", ")
+    );
     fs::write(dir.join("t.yml"), t).unwrap();
     let o = std::process::Command::new("promtool")
         .args(["test", "rules"])
         .arg(dir.join("t.yml"))
         .output()
         .unwrap();
-    assert!(o.status.success(), "{name}: {}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+    assert!(
+        o.status.success(),
+        "{name}: {}{}",
+        String::from_utf8_lossy(&o.stdout),
+        String::from_utf8_lossy(&o.stderr)
+    );
 }
 
 /// Finding 2 (2026-11-16): a transport gap is not a late heartbeat; a heartbeat whose value stops moving is; a heartbeat that never arrives is.
@@ -363,7 +424,8 @@ fn heartbeat_survives_a_transport_gap_and_still_catches_late_and_missing() {
         format!("  - series: 'corbet_heartbeat_last_success_timestamp_seconds{{check=\"{check}\"}}'\n    values: '{values}'\n")
     };
     let lbl = "check: watch-alive, host_name: srv, site: home, severity: critical, screen: srv";
-    let archlxc = "host: archlxc, host_name: archlxc, site: home, severity: warning, screen: archlxc";
+    let archlxc =
+        "host: archlxc, host_name: archlxc, site: home, severity: warning, screen: archlxc";
     let tests = format!(
         "- interval: 1m\n  input_series:\n{}{}  alert_rule_test:\n  - eval_time: 25m\n    alertname: DeviceHeartbeatLate\n    exp_alerts:\n    - exp_labels: {{{archlxc}}}\n      exp_annotations: {{summary: 'archlxc: No heartbeat (host=\"archlxc\") within the deadline of 900 s'}}\n\
 - interval: 1m\n  input_series:\n{}{}  alert_rule_test:\n  - eval_time: 100m\n    alertname: DeviceHeartbeatLate\n    exp_alerts:\n    - exp_labels: {{{lbl}}}\n      exp_annotations: {{summary: 'srv: No heartbeat (check=\"watch-alive\") within the deadline of 5400 s'}}\n    - exp_labels: {{{archlxc}}}\n      exp_annotations: {{summary: 'archlxc: No heartbeat (host=\"archlxc\") within the deadline of 900 s'}}\n",
@@ -390,7 +452,8 @@ fn heartbeat_ignores_an_orphaned_series_after_a_relabel() {
     let s = |labels: &str, values: &str| {
         format!("  - series: 'corbet_heartbeat_last_success_timestamp_seconds{{{labels}}}'\n    values: '{values}'\n")
     };
-    let archlxc = "host: archlxc, host_name: archlxc, site: home, severity: warning, screen: archlxc";
+    let archlxc =
+        "host: archlxc, host_name: archlxc, site: home, severity: warning, screen: archlxc";
     let tests = format!(
         "- interval: 1m\n  input_series:\n{}{}{}  alert_rule_test:\n  - eval_time: 100m\n    alertname: DeviceHeartbeatLate\n    exp_alerts:\n    - exp_labels: {{{archlxc}}}\n      exp_annotations: {{summary: 'archlxc: No heartbeat (host=\"archlxc\") within the deadline of 900 s'}}\n",
         // old label set: last success at 0, the series ends at 30m (the edge relabels it)
@@ -452,7 +515,9 @@ fn network_attention_sees_transmit_errors_on_several_interfaces() {
             ("transmit_packets", "0+1000x40"),
             ("transmit_errs", "0+20x40"),
         ] {
-            series += &format!("  - series: 'node_network_{k}_total{{{m},device=\"{dev}\"}}'\n    values: '{v}'\n");
+            series += &format!(
+                "  - series: 'node_network_{k}_total{{{m},device=\"{dev}\"}}'\n    values: '{v}'\n"
+            );
         }
     }
     let tests = format!(
@@ -468,22 +533,46 @@ fn thresholds_come_from_the_registry() {
     let reg = fs::read_to_string(fixtures().join("registry.json")).unwrap();
     let r = cprm::registry::parse(&reg).unwrap();
     assert_eq!(r.thresholds.cpu_busy_pct, 90.0);
-    let other = reg.replace("\"cpu_busy_pct\": 90", "\"cpu_busy_pct\": 80").replace("\"disk_free_pct\": 5", "\"disk_free_pct\": 10");
+    let other = reg
+        .replace("\"cpu_busy_pct\": 90", "\"cpu_busy_pct\": 80")
+        .replace("\"disk_free_pct\": 5", "\"disk_free_pct\": 10");
     assert_ne!(other, reg);
     let gen = cprm::gen::generation(other.as_bytes());
-    let f = generate(&other, &stage("thr", &gen), &Options { target_suffix: "x", rule_files: &[] }).unwrap();
+    let f = generate(
+        &other,
+        &stage("thr", &gen),
+        &Options {
+            target_suffix: "x",
+            rule_files: &[],
+        },
+    )
+    .unwrap();
     let a = &f["rules/alerts.yml"];
-    assert!(a.contains(") * 100 > 80\"") && a.contains("CPU busy share above 80 percent"), "{a}");
-    assert!(a.contains("* 100 < 10) unless (node_filesystem_readonly{"), "{a}");
+    assert!(
+        a.contains(") * 100 > 80\"") && a.contains("CPU busy share above 80 percent"),
+        "{a}"
+    );
+    assert!(
+        a.contains("* 100 < 10) unless (node_filesystem_readonly{"),
+        "{a}"
+    );
     let at = &f["rules/attention.yml"];
-    assert!(at.contains(") * 100) > 64 or (predict_linear(") && at.contains(") < 12.5 or (predict_linear("), "{at}");
+    assert!(
+        at.contains(") * 100) > 64 or (predict_linear(")
+            && at.contains(") < 12.5 or (predict_linear("),
+        "{at}"
+    );
     // missing table, unknown key, out of range: refused (never a silent default)
     let start = reg.find("  \"thresholds\"").unwrap();
     let end = start + reg[start..].find('\n').unwrap() + 1;
     let none = format!("{}{}", &reg[..start], &reg[end..]);
-    assert!(cprm::registry::parse(&none).unwrap_err().contains("thresholds"));
+    assert!(cprm::registry::parse(&none)
+        .unwrap_err()
+        .contains("thresholds"));
     let typo = reg.replace("\"io_pressure_pct\"", "\"io_pressure\"");
-    assert!(cprm::registry::parse(&typo).unwrap_err().contains("unknown key `io_pressure`"));
+    assert!(cprm::registry::parse(&typo)
+        .unwrap_err()
+        .contains("unknown key `io_pressure`"));
     let bad = reg.replace("\"attention_share\": 0.8", "\"attention_share\": 1");
     assert!(cprm::registry::parse(&bad).is_err());
 }
@@ -506,11 +595,16 @@ fn golden_without_rule_files() {
         }
     }
     for (p, c) in &out {
-        let want = fs::read_to_string(dir.join(p)).unwrap_or_else(|_| panic!("missing golden {p}; run with UPDATE_GOLDEN=1"));
+        let want = fs::read_to_string(dir.join(p))
+            .unwrap_or_else(|_| panic!("missing golden {p}; run with UPDATE_GOLDEN=1"));
         assert_eq!(&want, c, "golden mismatch: {p}");
     }
     fn count(d: &Path) -> usize {
-        fs::read_dir(d).unwrap().map(|e| e.unwrap().path()).map(|p| if p.is_dir() { count(&p) } else { 1 }).sum()
+        fs::read_dir(d)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .map(|p| if p.is_dir() { count(&p) } else { 1 })
+            .sum()
     }
     assert_eq!(count(&dir), out.len(), "stale golden files");
 }
@@ -518,7 +612,15 @@ fn golden_without_rule_files() {
 fn run_with_rules(rules: &[(String, String)]) -> BTreeMap<String, String> {
     let reg = fs::read_to_string(fixtures().join("registry.json")).unwrap();
     let gen = cprm::gen::generation(reg.as_bytes());
-    generate(&reg, &stage("rules", &gen), &Options { target_suffix: "nb.corbet.ch", rule_files: rules }).unwrap()
+    generate(
+        &reg,
+        &stage("rules", &gen),
+        &Options {
+            target_suffix: "nb.corbet.ch",
+            rule_files: rules,
+        },
+    )
+    .unwrap()
 }
 
 /// `--rules-file`: the box's other rule files (generic, domain, ported) join the allow-list and every exporter class; what they
@@ -528,23 +630,45 @@ fn rule_files_join_the_allowlist_and_every_class() {
     let text = fs::read_to_string(fixtures().join("rules.json")).unwrap();
     let f = run_with_rules(&[("rules.json".into(), text)]);
     let a: serde_json::Value = serde_json::from_str(&f["allowlist.json"]).unwrap();
-    let m: Vec<&str> = a["metrics"].as_array().unwrap().iter().filter_map(|x| x.as_str()).collect();
-    for want in ["apiserver_request_total", "apiserver_request_sli_duration_seconds_bucket", "drbd_device_state", "node_vmstat_oom_kill"] {
+    let m: Vec<&str> = a["metrics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|x| x.as_str())
+        .collect();
+    for want in [
+        "apiserver_request_total",
+        "apiserver_request_sli_duration_seconds_bucket",
+        "drbd_device_state",
+        "node_vmstat_oom_kill",
+    ] {
         assert!(m.contains(&want), "{want} missing");
     }
-    assert!(!m.contains(&"apiserver_errors_rate"), "recorded in the same file");
+    assert!(
+        !m.contains(&"apiserver_errors_rate"),
+        "recorded in the same file"
+    );
     assert!(!m.iter().any(|x| x.contains(':')));
     assert_eq!(a["job_keep"]["apiserver_request_total"], "apiserver");
     assert_eq!(a["job_keep"]["drbd_device_state"], "(?:drbd-.*)");
     // read without a job by HostOomKill: every job
-    assert!(a["job_keep"].get("node_vmstat_oom_kill").is_none(), "{}", a["job_keep"]);
+    assert!(
+        a["job_keep"].get("node_vmstat_oom_kill").is_none(),
+        "{}",
+        a["job_keep"]
+    );
     assert_eq!(a["job_keep"]["up"], "node-exporter|node-fra|obs-node");
-    assert_eq!(a["le_keep"]["apiserver_request_sli_duration_seconds_bucket"], "(?:1|5)");
+    assert_eq!(
+        a["le_keep"]["apiserver_request_sli_duration_seconds_bucket"],
+        "(?:1|5)"
+    );
     assert_eq!(a["selectors"], serde_json::json!(["{job=\"watch-alive\"}"]));
     // every class, even one whose own rules read no node exporter (cld is probe-only in the fixture)
     let e: serde_json::Value = serde_json::from_str(&f["exporters.json"]).unwrap();
     for (class, v) in e["classes"].as_object().unwrap() {
-        let cols = v["node_exporter"]["collectors"].as_array().unwrap_or_else(|| panic!("{class}: no node_exporter"));
+        let cols = v["node_exporter"]["collectors"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{class}: no node_exporter"));
         assert!(cols.iter().any(|c| c == "vmstat"), "{class}: {cols:?}");
     }
     // the rule files change nothing but the allow-list and the exporter settings
@@ -557,11 +681,30 @@ fn rule_files_join_the_allowlist_and_every_class() {
     // a broken file names itself
     let reg = fs::read_to_string(fixtures().join("registry.json")).unwrap();
     let gen = cprm::gen::generation(reg.as_bytes());
-    let bad = [("bad.json".to_string(), r#"{"groups":[{"name":"g","rules":[{"alert":"X"}]}]}"#.to_string())];
-    let err = generate(&reg, &stage("bad", &gen), &Options { target_suffix: "x", rule_files: &bad }).unwrap_err();
+    let bad = [(
+        "bad.json".to_string(),
+        r#"{"groups":[{"name":"g","rules":[{"alert":"X"}]}]}"#.to_string(),
+    )];
+    let err = generate(
+        &reg,
+        &stage("bad", &gen),
+        &Options {
+            target_suffix: "x",
+            rule_files: &bad,
+        },
+    )
+    .unwrap_err();
     assert!(err.contains("bad.json: group g, rule X"), "{err}");
     let other = [("registry.json".to_string(), r#"{"schema":"x"}"#.to_string())];
-    let err = generate(&reg, &stage("bad", &gen), &Options { target_suffix: "x", rule_files: &other }).unwrap_err();
+    let err = generate(
+        &reg,
+        &stage("bad", &gen),
+        &Options {
+            target_suffix: "x",
+            rule_files: &other,
+        },
+    )
+    .unwrap_err();
     assert!(err.contains("registry.json: no groups[]"), "{err}");
     // an empty rule file (`{}`) adds nothing
     assert_eq!(run_with_rules(&[("empty.json".into(), "{}".into())]), plain);
@@ -571,7 +714,9 @@ fn rule_files_join_the_allowlist_and_every_class() {
 #[test]
 fn thresholds_must_be_printable_and_inside_their_ranges() {
     let reg = fs::read_to_string(fixtures().join("registry.json")).unwrap();
-    let with = |k: &str, from: &str, to: &str| reg.replace(&format!("\"{k}\": {from}"), &format!("\"{k}\": {to}"));
+    let with = |k: &str, from: &str, to: &str| {
+        reg.replace(&format!("\"{k}\": {from}"), &format!("\"{k}\": {to}"))
+    };
     for (k, from, to) in [
         ("cpu_busy_pct", "90", "100"),
         ("memory_used_pct", "90", "0"),
@@ -588,8 +733,15 @@ fn thresholds_must_be_printable_and_inside_their_ranges() {
         assert_ne!(r, reg, "{k}");
         assert!(cprm::registry::parse(&r).is_err(), "{k} = {to} accepted");
     }
-    for (k, from, to) in [("cpu_busy_pct", "90", "89.1234"), ("attention_share", "0.8", "0.85"), ("net_error_ratio", "0.01", "0.0005")] {
-        assert!(cprm::registry::parse(&with(k, from, to)).is_ok(), "{k} = {to} refused");
+    for (k, from, to) in [
+        ("cpu_busy_pct", "90", "89.1234"),
+        ("attention_share", "0.8", "0.85"),
+        ("net_error_ratio", "0.01", "0.0005"),
+    ] {
+        assert!(
+            cprm::registry::parse(&with(k, from, to)).is_ok(),
+            "{k} = {to} refused"
+        );
     }
 }
 
@@ -602,34 +754,69 @@ fn derived_levels_keep_eight_decimals() {
         .replace("\"net_error_ratio\": 0.01", "\"net_error_ratio\": 0.001")
         .replace("\"attention_share\": 0.8", "\"attention_share\": 0.75");
     let gen = cprm::gen::generation(reg.as_bytes());
-    let f = generate(&reg, &stage("eight", &gen), &Options { target_suffix: "x", rule_files: &[] }).unwrap();
+    let f = generate(
+        &reg,
+        &stage("eight", &gen),
+        &Options {
+            target_suffix: "x",
+            rule_files: &[],
+        },
+    )
+    .unwrap();
     let at = &f["rules/attention.yml"];
-    assert!(at.contains("[2m])) > 0.00075 or max without (device)"), "{at}");
+    assert!(
+        at.contains("[2m])) > 0.00075 or max without (device)"),
+        "{at}"
+    );
     assert!(!at.contains("0.0008"), "{at}");
     // free space: 5 / 0.75, cgrf's yellow step is 100 - 6.66666667 = 93.33333333 used
     assert!(at.contains(") < 6.66666667 or (predict_linear("), "{at}");
-    assert!(f["rules/alerts.yml"].contains(" > 0.001 or "), "the bound itself is unchanged");
+    assert!(
+        f["rules/alerts.yml"].contains(" > 0.001 or "),
+        "the bound itself is unchanged"
+    );
 }
 
 /// Review 2026-11-16, finding 3: vmalert's own rule files are YAML (`/etc/vmalert-main/rules.yml` is `%YAML 1.1\n--- {}`).
 #[test]
 fn rule_files_may_be_yaml() {
-    let json = run_with_rules(&[("rules.json".into(), fs::read_to_string(fixtures().join("rules.json")).unwrap())]);
-    let yaml = run_with_rules(&[("rules.yaml".into(), fs::read_to_string(fixtures().join("rules.yaml")).unwrap())]);
+    let json = run_with_rules(&[(
+        "rules.json".into(),
+        fs::read_to_string(fixtures().join("rules.json")).unwrap(),
+    )]);
+    let yaml = run_with_rules(&[(
+        "rules.yaml".into(),
+        fs::read_to_string(fixtures().join("rules.yaml")).unwrap(),
+    )]);
     assert_eq!(json, yaml);
     let (_, plain) = run();
     for empty in ["%YAML 1.1\n--- {}\n", "", "# nothing\n", "groups: []\n"] {
-        assert_eq!(run_with_rules(&[("rules.yml".into(), empty.into())]), plain, "{empty:?}");
+        assert_eq!(
+            run_with_rules(&[("rules.yml".into(), empty.into())]),
+            plain,
+            "{empty:?}"
+        );
     }
     let reg = fs::read_to_string(fixtures().join("registry.json")).unwrap();
     let gen = cprm::gen::generation(reg.as_bytes());
     for (bad, want) in [
         ("groups: [\n", "bad.yml: neither JSON"),
         ("--- {}\n--- {}\n", "bad.yml: 2 YAML documents"),
-        ("groups:\n- name: g\n  rules:\n  - alert: X\n", "bad.yml: group g, rule X: no string expr"),
+        (
+            "groups:\n- name: g\n  rules:\n  - alert: X\n",
+            "bad.yml: group g, rule X: no string expr",
+        ),
     ] {
         let f = [("bad.yml".to_string(), bad.to_string())];
-        let e = generate(&reg, &stage("bady", &gen), &Options { target_suffix: "x", rule_files: &f }).unwrap_err();
+        let e = generate(
+            &reg,
+            &stage("bady", &gen),
+            &Options {
+                target_suffix: "x",
+                rule_files: &f,
+            },
+        )
+        .unwrap_err();
         assert!(e.contains(want), "{bad:?}: {e}");
     }
 }
@@ -642,14 +829,32 @@ fn cli_takes_several_rule_files() {
     let out = Path::new(env!("CARGO_TARGET_TMPDIR")).join("cli-out");
     let _ = fs::create_dir_all(&out);
     let extra = Path::new(env!("CARGO_TARGET_TMPDIR")).join("extra-rules.json");
-    fs::write(&extra, r#"{"groups":[{"name":"x","rules":[{"alert":"Y","expr":"cnpg_up{job=\"cnpg\"} == 0"}]}]}"#).unwrap();
+    fs::write(
+        &extra,
+        r#"{"groups":[{"name":"x","rules":[{"alert":"Y","expr":"cnpg_up{job=\"cnpg\"} == 0"}]}]}"#,
+    )
+    .unwrap();
     let arg = |p: &Path| p.display().to_string();
-    let argv: Vec<String> = ["cprm", "--registry", &arg(&reg), "--dashboards", &arg(&dash), "--out", &arg(&out),
-        "--rules-file", &arg(&fixtures().join("rules.json")), "--rules-file", &arg(&extra)]
-        .iter()
-        .map(|s| s.to_string())
-        .collect();
+    let argv: Vec<String> = [
+        "cprm",
+        "--registry",
+        &arg(&reg),
+        "--dashboards",
+        &arg(&dash),
+        "--out",
+        &arg(&out),
+        "--rules-file",
+        &arg(&fixtures().join("rules.json")),
+        "--rules-file",
+        &arg(&extra),
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
     assert_eq!(cprm::cli(&argv), std::process::ExitCode::SUCCESS);
     let a = fs::read_to_string(out.join("prometheus/allowlist.json")).unwrap();
-    assert!(a.contains("\"drbd_device_state\"") && a.contains("\"cnpg_up\": \"cnpg\""), "{a}");
+    assert!(
+        a.contains("\"drbd_device_state\"") && a.contains("\"cnpg_up\": \"cnpg\""),
+        "{a}"
+    );
 }

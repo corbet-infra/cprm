@@ -89,7 +89,11 @@ pub fn for_device(d: &Device, t: &Thresholds) -> Vec<Alert> {
             severity: sev(&d.class),
             summary: format!(
                 "No heartbeat ({}) within the deadline of {} s",
-                if h.rest.is_empty() { h.metric.as_str() } else { h.rest.as_str() },
+                if h.rest.is_empty() {
+                    h.metric.as_str()
+                } else {
+                    h.rest.as_str()
+                },
                 h.deadline_s
             ),
             labels: heartbeat_labels(h),
@@ -105,7 +109,8 @@ pub fn for_device(d: &Device, t: &Thresholds) -> Vec<Alert> {
 /// (srv's Collector aggregates node_cpu at the edge), where `avg without (cpu)` averaged nothing and read 32 CPUs as one (30 % busy showed as
 /// 950 %, a false DeviceCpuSaturated).
 pub fn cpu_busy(m: &str) -> String {
-    let idle = format!("sum without (cpu, mode) (rate(node_cpu_seconds_total{{{m},mode=\"idle\"}}[2m]))");
+    let idle =
+        format!("sum without (cpu, mode) (rate(node_cpu_seconds_total{{{m},mode=\"idle\"}}[2m]))");
     let series = format!("count without (cpu, mode) (node_cpu_seconds_total{{{m},mode=\"idle\"}})");
     let rate = format!("sum without (cpu, mode) (rate(node_cpu_seconds_total{{{m}}}[2m]))");
     format!("(1 - {idle} / (({series} >= {rate}) or {rate})) * 100")
@@ -124,12 +129,16 @@ pub const FS: &str = r#"fstype!~"tmpfs|overlay|squashfs|ramfs|nsfs|proc|devtmpfs
 
 /// Memory used, percent, per series of the selector `m`.
 pub fn memory_used(m: &str) -> String {
-    format!("100 - (node_memory_MemAvailable_bytes{{{m}}} / node_memory_MemTotal_bytes{{{m}}} * 100)")
+    format!(
+        "100 - (node_memory_MemAvailable_bytes{{{m}}} / node_memory_MemTotal_bytes{{{m}}} * 100)"
+    )
 }
 
 /// Free space, percent, per real filesystem.
 pub fn fs_free(m: &str) -> String {
-    format!("node_filesystem_avail_bytes{{{m},{FS}}} / node_filesystem_size_bytes{{{m},{FS}}} * 100")
+    format!(
+        "node_filesystem_avail_bytes{{{m},{FS}}} / node_filesystem_size_bytes{{{m},{FS}}} * 100"
+    )
 }
 
 /// The read-only filesystems, to be removed with `unless`. A device whose Collector does not keep `node_filesystem_readonly` (Frankfurt and cld
@@ -177,7 +186,12 @@ pub fn heartbeat_labels(h: &crate::registry::Heartbeat) -> Vec<(String, String)>
         .matchers
         .iter()
         .filter(|m| matches!(m.op, MatchOp::Equal))
-        .filter(|m| !matches!(m.name.as_str(), "__name__" | "host_name" | "site" | "severity" | "screen"))
+        .filter(|m| {
+            !matches!(
+                m.name.as_str(),
+                "__name__" | "host_name" | "site" | "severity" | "screen"
+            )
+        })
         .map(|m| (m.name.clone(), m.value.clone()))
         .collect();
     l.sort();
@@ -208,15 +222,26 @@ fn node_alerts(d: &Device, m: &str, t: &Thresholds) -> Vec<Alert> {
             expr: format!("{} > {}", memory_used(m), num(t.memory_used_pct)),
             for_: "15m",
             severity: "warning",
-            summary: format!("Less than {} percent of memory available", num(100.0 - t.memory_used_pct)),
+            summary: format!(
+                "Less than {} percent of memory available",
+                num(100.0 - t.memory_used_pct)
+            ),
             labels: Vec::new(),
         },
         Alert {
             name: "DeviceDiskFull",
-            expr: format!("({} < {}) unless ({})", fs_free(m), num(t.disk_free_pct), readonly(m)),
+            expr: format!(
+                "({} < {}) unless ({})",
+                fs_free(m),
+                num(t.disk_free_pct),
+                readonly(m)
+            ),
             for_: "30m",
             severity: sev(&d.class),
-            summary: format!("A filesystem has less than {} percent space left", num(t.disk_free_pct)),
+            summary: format!(
+                "A filesystem has less than {} percent space left",
+                num(t.disk_free_pct)
+            ),
             labels: Vec::new(),
         },
         Alert {
@@ -224,7 +249,10 @@ fn node_alerts(d: &Device, m: &str, t: &Thresholds) -> Vec<Alert> {
             expr: format!("{} > {}", io_pressure(m, "5m"), num(t.io_pressure_pct)),
             for_: "15m",
             severity: "warning",
-            summary: format!("I/O pressure (PSI some) above {} percent", num(t.io_pressure_pct)),
+            summary: format!(
+                "I/O pressure (PSI some) above {} percent",
+                num(t.io_pressure_pct)
+            ),
             labels: Vec::new(),
         },
         Alert {
@@ -237,7 +265,10 @@ fn node_alerts(d: &Device, m: &str, t: &Thresholds) -> Vec<Alert> {
             ),
             for_: "1h",
             severity: "warning",
-            summary: format!("More than {} percent of packets have errors", num(100.0 * t.net_error_ratio)),
+            summary: format!(
+                "More than {} percent of packets have errors",
+                num(100.0 * t.net_error_ratio)
+            ),
             labels: Vec::new(),
         },
     ]

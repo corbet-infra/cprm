@@ -1,0 +1,17 @@
+schema = 1
+project = "cprm"
+
+# Onboarded to ccid 2026-11-23: the repository had no CI of any kind, so its dependency pull requests had no verdict. Formatting, clippy with warnings denied and the tests, in one verify job.
+[checks.rust]
+kind = "cargo"
+actions = ["fmt", "clippy", "test"]
+
+[render]
+render_schema = 2
+
+[jobs.verify]
+scheduler = "forgejo"
+runs_on = "linux"
+checks = ["rust"]
+workflow = "ci"
+command = ["ccid:run-declared-checks"]

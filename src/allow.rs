@@ -119,7 +119,9 @@ pub fn add(allow: &mut Allow, acc: &mut Vec<Read>, expr: &str) -> Result<(), Str
 
 /// The kept values per metric: a metric keeps only the listed values when EVERY selector reading it names some;
 /// one selector without the matcher needs all of them (and the metric gets no entry).
-fn keep<'a>(reads: impl Iterator<Item = (&'a str, &'a Option<Vec<String>>)>) -> BTreeMap<String, String> {
+fn keep<'a>(
+    reads: impl Iterator<Item = (&'a str, &'a Option<Vec<String>>)>,
+) -> BTreeMap<String, String> {
     let mut per: BTreeMap<&str, Option<BTreeSet<&str>>> = BTreeMap::new();
     for (n, v) in reads {
         let slot = per.entry(n).or_insert_with(|| Some(BTreeSet::new()));
@@ -193,10 +195,19 @@ mod tests {
             r#"x_bucket{le="1",job="j"}"#,
         ])
         .unwrap();
-        assert_eq!(a.job_keep["apiserver_request_total"], "(?:kube-.*)|apiserver");
+        assert_eq!(
+            a.job_keep["apiserver_request_total"],
+            "(?:kube-.*)|apiserver"
+        );
         assert_eq!(a.job_keep["x_bucket"], "j");
-        assert!(!a.job_keep.contains_key("up"), "one selector without job reads every job");
-        assert!(!a.job_keep.contains_key("node_load1"), "a negative matcher names no job");
+        assert!(
+            !a.job_keep.contains_key("up"),
+            "one selector without job reads every job"
+        );
+        assert!(
+            !a.job_keep.contains_key("node_load1"),
+            "a negative matcher names no job"
+        );
         assert_eq!(a.le_keep["x_bucket"], "1");
     }
 

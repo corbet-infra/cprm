@@ -96,10 +96,14 @@ impl Thresholds {
                 .and_then(Value::as_f64)
                 .ok_or_else(|| format!("registry: thresholds.{k} must be a number"))?;
             if !(x > 0.0 && x < hi) {
-                return Err(format!("registry: thresholds.{k} = {x} is outside (0, {hi})"));
+                return Err(format!(
+                    "registry: thresholds.{k} = {x} is outside (0, {hi})"
+                ));
             }
             if ((x * 1e4).round() / 1e4 - x).abs() > 1e-9 {
-                return Err(format!("registry: thresholds.{k} = {x} has more than four decimals"));
+                return Err(format!(
+                    "registry: thresholds.{k} = {x} has more than four decimals"
+                ));
             }
             Ok(x)
         };
@@ -140,8 +144,15 @@ fn parse_heartbeat(name: &str, h: &Value) -> Result<Heartbeat, String> {
         .get("deadline_s")
         .and_then(Value::as_u64)
         .filter(|n| *n > 0)
-        .ok_or_else(|| format!("registry: device {name}: heartbeat.deadline_s must be a positive integer"))?;
-    Ok(Heartbeat { matchers, metric, rest, deadline_s })
+        .ok_or_else(|| {
+            format!("registry: device {name}: heartbeat.deadline_s must be a positive integer")
+        })?;
+    Ok(Heartbeat {
+        matchers,
+        metric,
+        rest,
+        deadline_s,
+    })
 }
 
 pub fn parse(text: &str) -> Result<Registry, String> {
@@ -205,5 +216,8 @@ pub fn parse(text: &str) -> Result<Registry, String> {
         });
     }
     let thresholds = Thresholds::parse(root.get("thresholds"))?;
-    Ok(Registry { devices, thresholds })
+    Ok(Registry {
+        devices,
+        thresholds,
+    })
 }

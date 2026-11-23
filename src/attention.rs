@@ -47,7 +47,10 @@ pub fn for_device(d: &Device, t: &Thresholds) -> Vec<Attention> {
     let mem = memory_used(m);
     let free = fs_free(m);
     let io = io_pressure(m, "2m");
-    let (rx, tx) = (net_error_ratio(m, "receive"), net_error_ratio(m, "transmit"));
+    let (rx, tx) = (
+        net_error_ratio(m, "receive"),
+        net_error_ratio(m, "transmit"),
+    );
     let f = t.disk_free_pct;
     vec![
         Attention {
