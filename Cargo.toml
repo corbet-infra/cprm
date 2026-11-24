@@ -9,4 +9,4 @@ description = "Generates every file the Prometheus-compatible engine reads from 
 serde_json = "1"
 promql-parser = "0.8"
 sha2 = "0.10"
-yaml-rust2 = { version = "0.11", default-features = false }
+yaml-rust2 = { version = "0.13", default-features = false }
