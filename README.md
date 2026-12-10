@@ -4,9 +4,13 @@ Writes every file the Prometheus-compatible engine (vmagent, vmalert on Victoria
 box: scrape and probe targets, alert rules, recording rules, the metric allow-list and the exporter settings.
 Contract: `todo/active/observability/contracts/CONTRACTS.md` (section 4 is this tool's output).
 
-cprm grew out of `obs-gen` (infra repository, `tools/obs-gen`). The obs-gen code is kept verbatim in `src/obsgen.rs`
-and stays available as a subcommand, so today's `rules.json` and `allowlist-critical.json` can still be produced from
-the same inputs (checked byte for byte against the files committed in infra's `catalog/observability/`).
+`cprm obs-gen` is the former standalone `obs-gen` tool, now a subcommand (`src/obsgen.rs`): from a dump of the rules of an existing
+rule engine (`kubectl get vmrule -A -o json`) and the list of its metric names it derives the minimal critical alert rules, the
+recording rules they read and the metric allow-list a second engine needs to fire the same alerts. The separate binary is gone; its
+inputs and outputs are unchanged and were checked byte for byte against the files the standalone tool had produced.
+
+The repository holds a second, independent tool, [edge-silence](#edge-silence), as a member of the cargo workspace: `cargo build`
+at the root builds cprm, `cargo build -p edge-silence` the other one, `cargo test --workspace` tests both.
 
 ## Use
 
@@ -20,8 +24,40 @@ Output goes to `<dir>/prometheus/`: `targets/<job>.json`, `rules/alerts.yml`, `r
 bytes, and cprm refuses dashboards carrying another generation. Each run writes a fresh directory `prometheus.<n>` next to the target and switches the symlink `<dir>/prometheus` to it
 with one atomic rename, then removes the previous directory: no stale files, nothing to clean by hand.
 
-Check: `scripts/check.sh registry.json <dashboards dir>` runs `promtool check rules` and `vmalert -dryRun`; `cargo test`
+Check: `scripts/check.sh registry.json <dashboards dir>` runs `promtool check rules` and `vmalert -dryRun`; `cargo test --workspace`
 runs promtool too when it is on `PATH` (`nix shell nixpkgs#prometheus.cli`; promtool lives in the `cli` output).
+
+## edge-silence
+
+`edge-silence` creates a time-bounded Alertmanager silence and leaves everything else alone. It posts to the Alertmanager of the
+observability host through `ssh` (the only program it ever spawns, with a fixed argument vector; all input travels in the JSON body on
+stdin). A refused connection is retried up to three times, a failed request never is, so a retry cannot create a second silence.
+
+```
+edge-silence <hostname> <minutes> [--reason TEXT] [--creator NAME] [--dry-run]
+edge-silence fra-node <minutes> [--reason TEXT] [--creator NAME] [--dry-run]
+edge-silence expire <silence id>
+```
+
+| Form | What it silences |
+|---|---|
+| `<hostname> <minutes>` | the three edge alerts (`EdgeAppDown`, `PublicProbeDown`, `CertificateExpiresSoon`) of one public hostname below `corbet.ch`, for 1 to 60 minutes |
+| `fra-node <minutes>` | the fixed list of alerts a planned node window of the Frankfurt cluster trips (the list is `NODE_ALERTS` in `edge-silence/src/main.rs`), for 1 to 60 minutes; the DRBD resync and verify alerts stay live |
+| `expire <id>` | ends a silence early, only when it was created by `edge-silence` (its comment says so) and is still active |
+
+Prints `silence <id> <hostname|fra-node> until <time>` on success. `--dry-run` prints the request body and contacts nothing. The
+hostname is validated (lowercase labels, the zone suffix is a constant), the reason is printable ASCII up to 200 characters, the
+creator `[A-Za-z0-9_.-]` up to 64.
+
+| Variable | Meaning |
+|---|---|
+| `EDGE_SILENCE_SSH` | `user@address` of the observability host. Unset, the placeholder `root@observability-host` is used and the call fails closed |
+| `EDGE_SILENCE_SSH_HOSTKEY_ALIAS` | passed to ssh as `-o HostKeyAlias=<alias>` when the host key is pinned under another name |
+| `EDGE_SILENCE_SSH_JUMP` | optional `-J <jump>` host; unset means a direct connection |
+| `USER` | default creator |
+
+The zone suffix, the edge alert names and the node alert list are constants at the top of `edge-silence/src/main.rs`. The alerts
+themselves are defined in the deployment's own rule files, not by cprm: a change of an alert name there is a change of the constant here.
 
 ## Attention rules (foveal collection, charter D64)
 
