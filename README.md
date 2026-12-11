@@ -1,5 +1,9 @@
 # cprm
 
+<!-- ccid:security:begin (rendered by ccid render; do not edit by hand) -->
+**Security and dependencies:** watched by Renovate (with OSV vulnerability alerts); an update is merged only when its tests pass. See the [security policy](SECURITY.md).
+<!-- ccid:security:end -->
+
 Writes every file the Prometheus-compatible engine (vmagent, vmalert on VictoriaMetrics) reads on the observability
 box: scrape and probe targets, alert rules, recording rules, the metric allow-list and the exporter settings.
 Contract: `todo/active/observability/contracts/CONTRACTS.md` (section 4 is this tool's output).
@@ -141,6 +145,13 @@ Other nodes push their series, so they have no target.
 7. `DeviceDown` also exists for node-reading devices (`up{M} == 0`), beyond the contract's probe-only `cld` case, since
    the `alive` tile lists it for every device. Whether `up` carries the `node=` label of today's selectors is unverified.
 8. Severity classes and the PSI/EDAC thresholds above are my choice; the contract names none.
+
+## Releases
+
+Each release is two static Linux binaries, `cprm-v<version>-x86_64-unknown-linux-musl` and
+`edge-silence-v<version>-x86_64-unknown-linux-musl`, with a `SHA256SUMS` file, on the forge's release page. They need no
+libraries at run time: download them, compare the checksums, and run them (`cprm --version` and `edge-silence --version`
+name the release). A release is built from the tagged commit by `.ci/release-build.sh`, only when one is dispatched.
 
 ## Licence
 
