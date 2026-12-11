@@ -96,9 +96,9 @@ fn parse_minutes(raw: &str) -> Result<i64, (i32, String)> {
 fn validate_creator(raw: &str) -> Result<&str, (i32, String)> {
     let ok = !raw.is_empty()
         && raw.len() <= 64
-        && raw.bytes().all(|b| {
-            b.is_ascii_alphanumeric() || b == b'_' || b == b'.' || b == b'-'
-        });
+        && raw
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'.' || b == b'-');
     if ok {
         Ok(raw)
     } else {
@@ -110,8 +110,7 @@ fn validate_creator(raw: &str) -> Result<&str, (i32, String)> {
 
 /// 1 to 200 printable ASCII characters (no control characters).
 fn validate_reason(raw: &str) -> Result<&str, (i32, String)> {
-    let ok =
-        !raw.is_empty() && raw.len() <= 200 && raw.bytes().all(|b| (0x20..=0x7e).contains(&b));
+    let ok = !raw.is_empty() && raw.len() <= 200 && raw.bytes().all(|b| (0x20..=0x7e).contains(&b));
     if ok {
         Ok(raw)
     } else {
@@ -146,10 +145,7 @@ struct Options {
     dry_run: bool,
 }
 
-fn parse_args(
-    argv: &[String],
-    default_creator: &str,
-) -> Result<Options, (i32, String)> {
+fn parse_args(argv: &[String], default_creator: &str) -> Result<Options, (i32, String)> {
     let mut positionals: Vec<&str> = Vec::new();
     let mut reason: Option<&str> = None;
     let mut creator: Option<&str> = None;
@@ -254,7 +250,10 @@ fn build_body(
 /// `-o HostKeyAlias=<alias>`. Both are validated to a conservative charset and absent in tests, so the argv is unchanged there.
 fn jump_options() -> Vec<String> {
     let ok = |s: &str, extra: &[u8]| {
-        !s.is_empty() && !s.starts_with('-') && s.bytes().all(|b| b.is_ascii_alphanumeric() || extra.contains(&b))
+        !s.is_empty()
+            && !s.starts_with('-')
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || extra.contains(&b))
     };
     let mut out = Vec::new();
     if let Ok(j) = env::var("EDGE_SILENCE_SSH_JUMP") {
@@ -285,7 +284,12 @@ struct SpawnOutput {
 /// How the silence reaches Alertmanager. Tests inject a fake; production
 /// spawns `ssh` with a fixed argv and the JSON on stdin.
 trait Runner {
-    fn run(&mut self, program: &str, argv: &[String], stdin_data: &str) -> std::io::Result<SpawnOutput>;
+    fn run(
+        &mut self,
+        program: &str,
+        argv: &[String],
+        stdin_data: &str,
+    ) -> std::io::Result<SpawnOutput>;
 }
 
 struct SshRunner;
@@ -342,8 +346,13 @@ impl Runner for SshRunner {
         argv: &[String],
         stdin_data: &str,
     ) -> std::io::Result<SpawnOutput> {
-        let delays: Vec<std::time::Duration> = RETRY_DELAYS_SECS.iter().map(|s| std::time::Duration::from_secs(*s)).collect();
-        run_with_retry(&delays, &mut std::thread::sleep, &mut || Self::run_once(program, argv, stdin_data))
+        let delays: Vec<std::time::Duration> = RETRY_DELAYS_SECS
+            .iter()
+            .map(|s| std::time::Duration::from_secs(*s))
+            .collect();
+        run_with_retry(&delays, &mut std::thread::sleep, &mut || {
+            Self::run_once(program, argv, stdin_data)
+        })
     }
 }
 
@@ -371,7 +380,9 @@ const COMMENT_PREFIX: &str = "edge-silence by ";
 
 /// A silence ID as Alertmanager issues them: 1 to 64 characters of [A-Za-z0-9-].
 fn valid_silence_id(raw: &str) -> bool {
-    !raw.is_empty() && raw.len() <= 64 && raw.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    !raw.is_empty()
+        && raw.len() <= 64
+        && raw.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
 
 fn ssh_argv_cmd(target: &str, remote: &str) -> Vec<String> {
@@ -418,24 +429,40 @@ fn expire(
         }
     };
     if out.code != Some(0) {
-        let _ = writeln!(stderr, "edge-silence: silence {id} could not be read (ssh exit {:?}); nothing expired", out.code);
+        let _ = writeln!(
+            stderr,
+            "edge-silence: silence {id} could not be read (ssh exit {:?}); nothing expired",
+            out.code
+        );
         return EXIT_TRANSPORT;
     }
     let parsed: Option<serde_json::Value> = serde_json::from_slice(&out.stdout).ok();
     let comment_ok = parsed
         .as_ref()
-        .and_then(|v| v.get("comment")?.as_str().map(|c| c.starts_with(COMMENT_PREFIX)))
+        .and_then(|v| {
+            v.get("comment")?
+                .as_str()
+                .map(|c| c.starts_with(COMMENT_PREFIX))
+        })
         .unwrap_or(false);
     let active = parsed
         .as_ref()
-        .and_then(|v| v.get("status")?.get("state")?.as_str().map(|st| st == "active"))
+        .and_then(|v| {
+            v.get("status")?
+                .get("state")?
+                .as_str()
+                .map(|st| st == "active")
+        })
         .unwrap_or(false);
     if !comment_ok {
         let _ = writeln!(stderr, "edge-silence: refused: silence {id} was not created by edge-silence (its comment does not start with {COMMENT_PREFIX:?})");
         return EXIT_USAGE;
     }
     if !active {
-        let _ = writeln!(stderr, "edge-silence: silence {id} is not active (already expired); nothing to do");
+        let _ = writeln!(
+            stderr,
+            "edge-silence: silence {id} is not active (already expired); nothing to do"
+        );
         return EXIT_USAGE;
     }
     let del = format!("curl -sf -X DELETE http://127.0.0.1:9093/api/v2/silence/{id}");
@@ -445,7 +472,11 @@ fn expire(
             0
         }
         Ok(o) => {
-            let _ = writeln!(stderr, "edge-silence: expiring {id} failed (ssh exit {:?})", o.code);
+            let _ = writeln!(
+                stderr,
+                "edge-silence: expiring {id} failed (ssh exit {:?})",
+                o.code
+            );
             EXIT_TRANSPORT
         }
         Err(e) => {
@@ -464,8 +495,20 @@ fn execute(
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> i32 {
+    if argv.get(1).map(String::as_str) == Some("--version") {
+        let _ = writeln!(stdout, "edge-silence {}", env!("CARGO_PKG_VERSION"));
+        return 0;
+    }
     if argv.get(1).map(String::as_str) == Some("fra-node") {
-        return fra_node(&argv[2..], default_creator, env_target, clock, runner, stdout, stderr);
+        return fra_node(
+            &argv[2..],
+            default_creator,
+            env_target,
+            clock,
+            runner,
+            stdout,
+            stderr,
+        );
     }
     if argv.get(1).map(String::as_str) == Some("expire") {
         return expire(&argv[2..], env_target, runner, stdout, stderr);
@@ -486,7 +529,17 @@ fn execute(
     };
     let now = clock.now();
     let body = build_body(&opts.host, opts.minutes, &opts.creator, &opts.reason, now);
-    post_silence(&body, &opts.host, opts.minutes, now, &target, opts.dry_run, runner, stdout, stderr)
+    post_silence(
+        &body,
+        &opts.host,
+        opts.minutes,
+        now,
+        &target,
+        opts.dry_run,
+        runner,
+        stdout,
+        stderr,
+    )
 }
 
 /// `edge-silence fra-node <minutes> [--reason TEXT] [--creator NAME] [--dry-run]`: one silence for the fixed NODE_ALERTS list, for the whole cluster.
@@ -530,11 +583,18 @@ fn fra_node(
     }
     if positionals.len() != 1 {
         return fail(usage_error(
-            "usage: edge-silence fra-node <minutes> [--reason TEXT] [--creator NAME] [--dry-run]".to_string(),
+            "usage: edge-silence fra-node <minutes> [--reason TEXT] [--creator NAME] [--dry-run]"
+                .to_string(),
         ));
     }
     let checked = parse_minutes(positionals[0])
-        .and_then(|m| Ok((m, validate_creator(creator.unwrap_or(default_creator))?.to_string(), validate_reason(reason.unwrap_or(DEFAULT_REASON))?.to_string())))
+        .and_then(|m| {
+            Ok((
+                m,
+                validate_creator(creator.unwrap_or(default_creator))?.to_string(),
+                validate_reason(reason.unwrap_or(DEFAULT_REASON))?.to_string(),
+            ))
+        })
         .and_then(|(m, c, r)| Ok((m, c, r, resolve_target(env_target)?)));
     let (minutes, creator, reason, target) = match checked {
         Ok(v) => v,
@@ -548,7 +608,9 @@ fn fra_node(
         "createdBy": creator,
         "comment": format!("edge-silence by {creator}: fra-node window: {reason}")
     });
-    post_silence(&body, "fra-node", minutes, now, &target, dry_run, runner, stdout, stderr)
+    post_silence(
+        &body, "fra-node", minutes, now, &target, dry_run, runner, stdout, stderr,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -586,7 +648,11 @@ fn post_silence(
         serde_json::from_slice::<serde_json::Value>(&out.stdout)
             .ok()
             .and_then(|v| v.get("silenceID")?.as_str().map(String::from))
-            .filter(|id| !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))
+            .filter(|id| {
+                !id.is_empty()
+                    && id.len() <= 64
+                    && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            })
     } else {
         None
     };
@@ -676,11 +742,8 @@ mod tests {
             argv: &[String],
             stdin_data: &str,
         ) -> std::io::Result<SpawnOutput> {
-            self.calls.push((
-                program.to_string(),
-                argv.to_vec(),
-                stdin_data.to_string(),
-            ));
+            self.calls
+                .push((program.to_string(), argv.to_vec(), stdin_data.to_string()));
             Ok(SpawnOutput {
                 code: self.code,
                 stdout: self.stdout.clone(),
@@ -711,6 +774,16 @@ mod tests {
             String::from_utf8_lossy(&out).into_owned(),
             String::from_utf8_lossy(&err).into_owned(),
         )
+    }
+
+    #[test]
+    fn version_prints_the_crate_version_and_contacts_nothing() {
+        let mut runner = FakeRunner::ok("");
+        let (code, out, err) = run_case(&["--version"], "tester", None, &mut runner);
+        assert_eq!(code, 0);
+        assert_eq!(out, format!("edge-silence {}\n", env!("CARGO_PKG_VERSION")));
+        assert_eq!(err, "");
+        assert!(runner.calls.is_empty());
     }
 
     #[test]
@@ -839,14 +912,12 @@ mod tests {
     #[test]
     fn success_output_and_ssh_transport() {
         let mut fake = FakeRunner::ok(r#"{"silenceID":"abc123"}"#);
-        let (code, out, _) = run_case(
-            &["time.corbet.ch", "30"],
-            "ops",
-            None,
-            &mut fake,
-        );
+        let (code, out, _) = run_case(&["time.corbet.ch", "30"], "ops", None, &mut fake);
         assert_eq!(code, 0);
-        assert_eq!(out, "silence abc123 time.corbet.ch until 2026-01-01T00:30:00Z\n");
+        assert_eq!(
+            out,
+            "silence abc123 time.corbet.ch until 2026-01-01T00:30:00Z\n"
+        );
         assert_eq!(fake.calls.len(), 1);
         let (program, argv, stdin) = &fake.calls[0];
         assert_eq!(program, "ssh");
@@ -934,7 +1005,10 @@ mod tests {
         assert_eq!(code, 0);
         let sent: serde_json::Value = serde_json::from_str(&fake.calls[0].2).unwrap();
         assert_eq!(sent.get("createdBy").unwrap(), "ci-bot");
-        assert_eq!(sent.get("comment").unwrap(), "edge-silence by ci-bot: kernel move");
+        assert_eq!(
+            sent.get("comment").unwrap(),
+            "edge-silence by ci-bot: kernel move"
+        );
 
         // Invalid creator/reason from the CLI refuse with exit 2 and send nothing.
         let mut fake = FakeRunner::ok(r#"{"silenceID":"x"}"#);
@@ -1038,16 +1112,40 @@ mod tests {
     #[test]
     fn flag_value_cannot_swallow_a_flag_and_equals_forms_work() {
         let mut fake = FakeRunner::ok(r#"{"silenceID":"x"}"#);
-        let (code, _, err) = run_case(&["time.corbet.ch", "5", "--reason", "--dry-run"], "ops", None, &mut fake);
+        let (code, _, err) = run_case(
+            &["time.corbet.ch", "5", "--reason", "--dry-run"],
+            "ops",
+            None,
+            &mut fake,
+        );
         assert_eq!(code, 2, "{err}");
         assert!(fake.calls.is_empty());
         let mut fake = FakeRunner::ok(r#"{"silenceID":"x"}"#);
-        let (code, _, err) = run_case(&["time.corbet.ch", "5", "--creator", "--dry-run"], "ops", None, &mut fake);
+        let (code, _, err) = run_case(
+            &["time.corbet.ch", "5", "--creator", "--dry-run"],
+            "ops",
+            None,
+            &mut fake,
+        );
         assert_eq!(code, 2, "{err}");
         let mut fake = FakeRunner::ok(r#"{"silenceID":"x"}"#);
-        let (code, out, _) = run_case(&["time.corbet.ch", "5", "--reason=-leading dash", "--creator=ci-bot-2", "--dry-run"], "ops", None, &mut fake);
+        let (code, out, _) = run_case(
+            &[
+                "time.corbet.ch",
+                "5",
+                "--reason=-leading dash",
+                "--creator=ci-bot-2",
+                "--dry-run",
+            ],
+            "ops",
+            None,
+            &mut fake,
+        );
         assert_eq!(code, 0);
-        assert!(out.contains("edge-silence by ci-bot-2: -leading dash"), "{out}");
+        assert!(
+            out.contains("edge-silence by ci-bot-2: -leading dash"),
+            "{out}"
+        );
         assert!(fake.calls.is_empty());
     }
 
@@ -1057,7 +1155,12 @@ mod tests {
         let (code, _, err) = run_case(&["bad\u{1b}[31m.corbet.ch", "5"], "ops", None, &mut fake);
         assert_eq!(code, 2);
         assert!(!err.contains('\u{1b}'), "{err:?}");
-        let (code, _, err) = run_case(&["time.corbet.ch", "5\nx"], "ops", None, &mut FakeRunner::ok("{}"));
+        let (code, _, err) = run_case(
+            &["time.corbet.ch", "5\nx"],
+            "ops",
+            None,
+            &mut FakeRunner::ok("{}"),
+        );
         assert_eq!(code, 2);
         assert!(!err.contains("5\nx"), "{err:?}");
     }
@@ -1086,10 +1189,23 @@ mod tests {
     }
 
     impl Runner for SeqRunner {
-        fn run(&mut self, program: &str, argv: &[String], stdin_data: &str) -> std::io::Result<SpawnOutput> {
-            self.calls.push((program.to_string(), argv.to_vec(), stdin_data.to_string()));
-            let (code, body) = if self.outs.is_empty() { (Some(0), String::new()) } else { self.outs.remove(0) };
-            Ok(SpawnOutput { code, stdout: body.into_bytes() })
+        fn run(
+            &mut self,
+            program: &str,
+            argv: &[String],
+            stdin_data: &str,
+        ) -> std::io::Result<SpawnOutput> {
+            self.calls
+                .push((program.to_string(), argv.to_vec(), stdin_data.to_string()));
+            let (code, body) = if self.outs.is_empty() {
+                (Some(0), String::new())
+            } else {
+                self.outs.remove(0)
+            };
+            Ok(SpawnOutput {
+                code,
+                stdout: body.into_bytes(),
+            })
         }
     }
 
@@ -1106,21 +1222,39 @@ mod tests {
         assert_eq!(code, 0, "{err}");
         assert_eq!(out.trim(), "expired abc-123");
         assert_eq!(r.calls.len(), 2);
-        assert!(r.calls[0].1.last().unwrap().ends_with("/api/v2/silence/abc-123"));
+        assert!(r.calls[0]
+            .1
+            .last()
+            .unwrap()
+            .ends_with("/api/v2/silence/abc-123"));
         assert!(r.calls[1].1.last().unwrap().contains("-X DELETE"));
-        assert!(r.calls[1].1.last().unwrap().ends_with("/api/v2/silence/abc-123"));
+        assert!(r.calls[1]
+            .1
+            .last()
+            .unwrap()
+            .ends_with("/api/v2/silence/abc-123"));
     }
 
     #[test]
     fn expire_refuses_a_silence_made_by_someone_else() {
         let mut r = SeqRunner {
             calls: vec![],
-            outs: vec![(Some(0), r#"{"id":"abc-123","comment":"DR1 planned round","status":{"state":"active"}}"#.to_string())],
+            outs: vec![(
+                Some(0),
+                r#"{"id":"abc-123","comment":"DR1 planned round","status":{"state":"active"}}"#
+                    .to_string(),
+            )],
         };
         let (code, _, err) = run_case(&["expire", "abc-123"], "ops", None, &mut r);
         assert_eq!(code, 2, "{err}");
         assert_eq!(r.calls.len(), 1, "no DELETE may follow a refusal");
-        let mut r = SeqRunner { calls: vec![], outs: vec![(Some(0), r#"{"id":"x","status":{"state":"active"}}"#.to_string())] };
+        let mut r = SeqRunner {
+            calls: vec![],
+            outs: vec![(
+                Some(0),
+                r#"{"id":"x","status":{"state":"active"}}"#.to_string(),
+            )],
+        };
         let (code, _, _) = run_case(&["expire", "x"], "ops", None, &mut r);
         assert_eq!(code, 2);
         assert_eq!(r.calls.len(), 1);
@@ -1130,18 +1264,37 @@ mod tests {
     fn expire_refuses_an_inactive_silence_and_bad_ids() {
         let mut r = SeqRunner {
             calls: vec![],
-            outs: vec![(Some(0), r#"{"id":"x","comment":"edge-silence by a: b","status":{"state":"expired"}}"#.to_string())],
+            outs: vec![(
+                Some(0),
+                r#"{"id":"x","comment":"edge-silence by a: b","status":{"state":"expired"}}"#
+                    .to_string(),
+            )],
         };
         let (code, _, _) = run_case(&["expire", "x"], "ops", None, &mut r);
         assert_eq!(code, 2);
         assert_eq!(r.calls.len(), 1);
-        for bad in ["", "a b", "a;b", "a/b", "$(x)", "a|b", "-x'", &"a".repeat(65)] {
-            let mut r = SeqRunner { calls: vec![], outs: vec![] };
+        for bad in [
+            "",
+            "a b",
+            "a;b",
+            "a/b",
+            "$(x)",
+            "a|b",
+            "-x'",
+            &"a".repeat(65),
+        ] {
+            let mut r = SeqRunner {
+                calls: vec![],
+                outs: vec![],
+            };
             let (code, _, _) = run_case(&["expire", bad], "ops", None, &mut r);
             assert_eq!(code, 2, "{bad:?}");
             assert!(r.calls.is_empty(), "{bad:?} must not reach ssh");
         }
-        let mut r = SeqRunner { calls: vec![], outs: vec![] };
+        let mut r = SeqRunner {
+            calls: vec![],
+            outs: vec![],
+        };
         let (code, _, _) = run_case(&["expire"], "ops", None, &mut r);
         assert_eq!(code, 2);
         let (code, _, _) = run_case(&["expire", "a", "b"], "ops", None, &mut r);
@@ -1151,7 +1304,10 @@ mod tests {
 
     #[test]
     fn expire_transport_failure_is_exit_1_and_expires_nothing() {
-        let mut r = SeqRunner { calls: vec![], outs: vec![(Some(255), String::new())] };
+        let mut r = SeqRunner {
+            calls: vec![],
+            outs: vec![(Some(255), String::new())],
+        };
         let (code, _, _) = run_case(&["expire", "abc"], "ops", None, &mut r);
         assert_eq!(code, 1);
         assert_eq!(r.calls.len(), 1);
@@ -1160,7 +1316,12 @@ mod tests {
     #[test]
     fn fra_node_silence_is_the_fixed_alert_list() {
         let mut fake = FakeRunner::ok(r#"{"silenceID":"abc-1"}"#);
-        let (code, out, _) = run_case(&["fra-node", "30", "--reason", "node 02 deploy"], "ops", None, &mut fake);
+        let (code, out, _) = run_case(
+            &["fra-node", "30", "--reason", "node 02 deploy"],
+            "ops",
+            None,
+            &mut fake,
+        );
         assert_eq!(code, 0);
         assert!(out.starts_with("silence abc-1 fra-node until "));
         let sent: serde_json::Value = serde_json::from_str(&fake.calls[0].2).unwrap();
@@ -1169,19 +1330,38 @@ mod tests {
         assert_eq!(matchers[0].get("name").unwrap(), "alertname");
         assert_eq!(matchers[0].get("isRegex").unwrap(), true);
         let value = matchers[0].get("value").unwrap().as_str().unwrap();
-        for name in ["FrankfurtAPIServerDown", "FrankfurtKubeletDown", "FrankfurtNodeNotReady", "DrbdNoPrimary", "CnpgNoSinglePrimary"] {
+        for name in [
+            "FrankfurtAPIServerDown",
+            "FrankfurtKubeletDown",
+            "FrankfurtNodeNotReady",
+            "DrbdNoPrimary",
+            "CnpgNoSinglePrimary",
+        ] {
             assert!(value.split('|').any(|a| a == name), "{name} missing");
         }
         for name in ["DrbdResyncStuck", "DrbdVerifyFailed"] {
-            assert!(!value.split('|').any(|a| a == name), "{name} must stay live");
+            assert!(
+                !value.split('|').any(|a| a == name),
+                "{name} must stay live"
+            );
         }
         // an `expire` of its own silence is accepted by the comment prefix
-        assert!(sent.get("comment").unwrap().as_str().unwrap().starts_with(COMMENT_PREFIX));
+        assert!(sent
+            .get("comment")
+            .unwrap()
+            .as_str()
+            .unwrap()
+            .starts_with(COMMENT_PREFIX));
     }
 
     #[test]
     fn fra_node_refuses_long_windows_and_odd_input() {
-        for parts in [vec!["fra-node", "61"], vec!["fra-node"], vec!["fra-node", "30", "extra"], vec!["fra-node", "30", "--bogus"]] {
+        for parts in [
+            vec!["fra-node", "61"],
+            vec!["fra-node"],
+            vec!["fra-node", "30", "extra"],
+            vec!["fra-node", "30", "--bogus"],
+        ] {
             let mut fake = FakeRunner::ok(r#"{"silenceID":"x"}"#);
             let (code, _, _) = run_case(&parts, "ops", None, &mut fake);
             assert_eq!(code, EXIT_USAGE, "{parts:?}");
@@ -1190,24 +1370,42 @@ mod tests {
     }
 
     fn out(code: Option<i32>) -> std::io::Result<SpawnOutput> {
-        Ok(SpawnOutput { code, stdout: Vec::new() })
+        Ok(SpawnOutput {
+            code,
+            stdout: Vec::new(),
+        })
     }
 
     #[test]
     fn retry_connection_failures_with_backoff_then_succeed() {
-        let delays = [std::time::Duration::from_secs(3), std::time::Duration::from_secs(6), std::time::Duration::from_secs(10)];
+        let delays = [
+            std::time::Duration::from_secs(3),
+            std::time::Duration::from_secs(6),
+            std::time::Duration::from_secs(10),
+        ];
         let mut slept = Vec::new();
         let mut seq = vec![out(Some(255)), out(Some(255)), out(Some(0))].into_iter();
-        let r = run_with_retry(&delays, &mut |d| slept.push(d.as_secs()), &mut || seq.next().unwrap()).unwrap();
+        let r = run_with_retry(&delays, &mut |d| slept.push(d.as_secs()), &mut || {
+            seq.next().unwrap()
+        })
+        .unwrap();
         assert_eq!(r.code, Some(0));
         assert_eq!(slept, vec![3, 6]);
     }
 
     #[test]
     fn retry_gives_up_after_four_tries_and_keeps_the_last_result() {
-        let delays = [std::time::Duration::from_secs(3), std::time::Duration::from_secs(6), std::time::Duration::from_secs(10)];
+        let delays = [
+            std::time::Duration::from_secs(3),
+            std::time::Duration::from_secs(6),
+            std::time::Duration::from_secs(10),
+        ];
         let (mut slept, mut calls) = (Vec::new(), 0);
-        let r = run_with_retry(&delays, &mut |d| slept.push(d.as_secs()), &mut || { calls += 1; out(Some(255)) }).unwrap();
+        let r = run_with_retry(&delays, &mut |d| slept.push(d.as_secs()), &mut || {
+            calls += 1;
+            out(Some(255))
+        })
+        .unwrap();
         assert_eq!(r.code, Some(255));
         assert_eq!(calls, 4);
         assert_eq!(slept, vec![3, 6, 10]);
@@ -1216,16 +1414,27 @@ mod tests {
     #[test]
     fn retry_never_repeats_a_command_that_ran() {
         let delays = [std::time::Duration::from_secs(3)];
-        let mut calls = 0;
         for code in [Some(0), Some(1), Some(22), None] {
-            calls = 0;
-            let r = run_with_retry(&delays, &mut |_| panic!("must not sleep"), &mut || { calls += 1; out(code) }).unwrap();
+            let mut calls = 0;
+            let r = run_with_retry(&delays, &mut |_| panic!("must not sleep"), &mut || {
+                calls += 1;
+                out(code)
+            })
+            .unwrap();
             assert_eq!(r.code, code);
             assert_eq!(calls, 1, "exit {code:?} is final");
         }
         // an I/O error (the connection died) is retried
         let mut n = 0;
-        let r = run_with_retry(&delays, &mut |_| {}, &mut || { n += 1; if n == 1 { Err(std::io::Error::other("broken pipe")) } else { out(Some(0)) } }).unwrap();
+        let r = run_with_retry(&delays, &mut |_| {}, &mut || {
+            n += 1;
+            if n == 1 {
+                Err(std::io::Error::other("broken pipe"))
+            } else {
+                out(Some(0))
+            }
+        })
+        .unwrap();
         assert_eq!((r.code, n), (Some(0), 2));
     }
 }

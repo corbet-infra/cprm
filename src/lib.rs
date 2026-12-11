@@ -66,6 +66,10 @@ fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
 }
 
 pub fn cli(argv: &[String]) -> ExitCode {
+    if argv.get(1).map(String::as_str) == Some("--version") {
+        println!("cprm {}", env!("CARGO_PKG_VERSION"));
+        return ExitCode::SUCCESS;
+    }
     if argv.get(1).map(String::as_str) == Some("obs-gen") {
         let mut rest = vec!["obs-gen".to_string()];
         rest.extend_from_slice(&argv[2..]);
